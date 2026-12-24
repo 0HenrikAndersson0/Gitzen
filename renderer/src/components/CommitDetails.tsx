@@ -33,6 +33,9 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
   const [viewMode, setViewMode] = useState<'split' | 'unified'>('unified');
   const [sidebarWidth, setSidebarWidth] = useState(300);
   const [showBlame, setShowBlame] = useState(false);
+  const [showFullMessage, setShowFullMessage] = useState(false);
+  const commitSubject = commit.message.split(/\r?\n/, 1)[0];
+  const canExpandMessage = commit.message.length > 120 || commit.message !== commitSubject;
 
   // Reset blame view when switching files
   useEffect(() => {
@@ -143,26 +146,34 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4 sm:p-6 lg:p-8 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-2 sm:p-6 lg:p-8 animate-in fade-in duration-200">
       <div className="flex h-full w-full flex-col rounded-xl border border-border bg-card shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-start justify-between border-b border-border bg-muted/30 p-5 sm:px-6 z-10 shrink-0">
+        <div className="z-10 flex max-h-[45%] shrink-0 items-start justify-between overflow-y-auto border-b border-border bg-muted/30 p-4 sm:px-6">
           <div className="min-w-0 flex-1">
-            <h2 className="mb-3 text-xl font-semibold text-foreground tracking-tight">
-              {commit.message}
+            <h2 className="line-clamp-2 break-words text-base font-semibold tracking-tight text-foreground sm:text-xl" title={commitSubject}>
+              {commitSubject}
             </h2>
-            <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground/80 font-medium">
+            {canExpandMessage && (
+              <button
+                type="button"
+                onClick={() => setShowFullMessage(prev => !prev)}
+                className="mt-1 text-xs font-medium text-primary hover:underline"
+              >
+                {showFullMessage ? 'Hide full message' : 'Show full message'}
+              </button>
+            )}
+            {showFullMessage && (
+              <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-background/50 p-2 text-xs text-muted-foreground">{commit.message}</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground/80 sm:gap-3 sm:text-sm">
               <span className="text-foreground">{commit.author}</span>
               {commit.branch && (
-                <>
-                  <span className="opacity-50">•</span>
-                  <span className="bg-primary/10 text-primary px-2 py-0.5 rounded-full text-xs">{commit.branch}</span>
-                </>
+                <span className="max-w-full truncate rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" title={commit.branch}>{commit.branch}</span>
               )}
-              <span className="opacity-50">•</span>
               <button
                 onClick={handleCopyHash}
-                className="flex items-center gap-1.5 rounded px-2 py-1 font-mono text-xs transition-colors bg-secondary/50 hover:bg-secondary text-foreground/80"
+                className="flex items-center gap-1.5 rounded bg-secondary/50 px-2 py-1 font-mono text-xs text-foreground/80 transition-colors hover:bg-secondary"
               >
                 <code>{commit.hash}</code>
                 {copiedHash ? (
@@ -171,25 +182,25 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
                   <Copy className="h-3.5 w-3.5" />
                 )}
               </button>
-              <span className="opacity-50">•</span>
               <span>{commit.timestamp.toLocaleString()}</span>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ml-4"
+            className="ml-2 flex-none rounded-full p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:ml-4"
+            aria-label="Close commit details"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
           {/* File List Sidebar */}
           <div
-            style={{ width: `${sidebarWidth}px` }}
-            className="flex flex-col bg-muted/10 shrink-0 border-r border-border"
+            style={{ '--sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
+            className="flex max-h-28 w-full shrink-0 flex-col border-b border-border bg-muted/10 md:max-h-none md:w-[var(--sidebar-width)] md:border-b-0 md:border-r"
           >
-            <div className="border-b border-border p-4 bg-background z-10 shadow-sm shrink-0">
+            <div className="z-10 shrink-0 border-b border-border bg-background p-2 shadow-sm md:p-4">
               <h3 className="font-semibold text-foreground flex items-center gap-2 text-sm">
                 Changed Files
                 <span className="bg-secondary px-2 py-0.5 rounded-full text-xs font-medium">{files.length}</span>
@@ -237,7 +248,7 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
           </div>
 
           <div
-            className="w-1.5 shrink-0 bg-transparent hover:bg-primary/50 transition-colors mx-0 cursor-col-resize active:bg-primary flex items-center justify-center -ml-[3px] z-20 group relative"
+            className="group relative z-20 -ml-[3px] hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-transparent transition-colors hover:bg-primary/50 active:bg-primary md:flex"
             onMouseDown={startResizing}
           >
             <div className="absolute inset-y-0 -left-2 -right-2 bg-transparent" />
@@ -245,18 +256,18 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
           </div>
 
           {/* Diff Viewer Main Area */}
-          <div className="flex flex-col bg-background min-w-0 flex-1">
+          <div className="flex min-h-[180px] min-w-0 flex-1 flex-col bg-background md:min-h-0">
             {selectedFile ? (
               <>
-                <div className="flex items-center justify-between border-b border-border bg-card/50 px-5 py-3 shadow-sm z-10 shrink-0">
-                  <div className="flex items-center gap-2.5">
+                <div className="z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-card/50 px-3 py-2 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     {getFileIcon(selectedFile.status)}
-                    <span className="font-mono text-sm font-medium text-foreground">{selectedFile.path}</span>
+                    <span className="truncate font-mono text-sm font-medium text-foreground" title={selectedFile.path}>{selectedFile.path}</span>
                   </div>
-                  <div className="flex rounded-md border border-border bg-secondary p-0.5 shadow-sm">
+                  <div className="flex flex-none self-start rounded-md border border-border bg-secondary p-0.5 shadow-sm sm:self-auto">
                     <button
                       onClick={() => { setViewMode('split'); setShowBlame(false); }}
-                      className={`rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'split'
+                      className={`whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'split'
                           ? 'bg-background shadow-sm text-foreground'
                           : 'text-muted-foreground hover:text-foreground'
                         }`}
@@ -265,7 +276,7 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
                     </button>
                     <button
                       onClick={() => { setViewMode('unified'); setShowBlame(false); }}
-                      className={`rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'unified'
+                      className={`whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'unified'
                           ? 'bg-background shadow-sm text-foreground'
                           : 'text-muted-foreground hover:text-foreground'
                         }`}
@@ -274,7 +285,7 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
                     </button>
                     <button
                       onClick={() => setShowBlame(true)}
-                      className={`flex items-center gap-1 rounded px-3 py-1 text-xs font-medium transition-all ${showBlame
+                      className={`flex items-center gap-1 whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${showBlame
                           ? 'bg-background shadow-sm text-foreground'
                           : 'text-muted-foreground hover:text-foreground'
                         }`}

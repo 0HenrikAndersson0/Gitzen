@@ -12,6 +12,7 @@ interface UseKeyboardShortcutsProps {
   setShowShortcutsModal: (show: boolean) => void;
   setShowLeftPanel: React.Dispatch<React.SetStateAction<boolean>>;
   setShowBottomPanel: React.Dispatch<React.SetStateAction<boolean>>;
+  setCompactPanel: React.Dispatch<React.SetStateAction<'history' | 'branches' | 'changes'>>;
   performFetch: () => void;
   handleCommit: (message: string) => Promise<void>;
   refreshStatusInternal: () => Promise<void>;
@@ -33,6 +34,7 @@ export function useKeyboardShortcuts({
   setShowShortcutsModal,
   setShowLeftPanel,
   setShowBottomPanel,
+  setCompactPanel,
   performFetch,
   handleCommit,
   refreshStatusInternal,
@@ -140,12 +142,14 @@ export function useKeyboardShortcuts({
                 e.preventDefault();
                 setShowLeftPanel(false);
                 setShowBottomPanel(false);
+                setCompactPanel('history');
                 toast.info('Maximized Git Graph');
             }
             break;
            case 'arrowleft':
             if (!shift && !e.altKey) {
                 e.preventDefault();
+                setCompactPanel(prev => prev === 'branches' ? 'history' : 'branches');
                 setShowLeftPanel(prev => {
                   const newState = !prev;
                   toast.info(newState ? 'Shown Left Panel' : 'Hidden Left Panel');
@@ -156,6 +160,7 @@ export function useKeyboardShortcuts({
            case 'arrowdown':
             if (!shift && !e.altKey) {
                 e.preventDefault();
+                setCompactPanel(prev => prev === 'changes' ? 'history' : 'changes');
                 setShowBottomPanel(prev => {
                   const newState = !prev;
                   toast.info(newState ? 'Shown Bottom Panel' : 'Hidden Bottom Panel');
@@ -205,6 +210,7 @@ export function useKeyboardShortcuts({
     setShowShortcutsModal,
     setShowLeftPanel,
     setShowBottomPanel,
+    setCompactPanel,
     performFetch,
     handleCommit,
     refreshStatusInternal,

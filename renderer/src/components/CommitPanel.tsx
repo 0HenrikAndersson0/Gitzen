@@ -72,14 +72,14 @@ export const CommitPanel = forwardRef<HTMLTextAreaElement, CommitPanelProps>(({
   const unstagedFiles = files.filter((f) => !f.staged);
 
   return (
-    <div className="rounded-lg border border-border bg-card/50 p-6 flex flex-col h-full">
+    <div className="rounded-lg border border-border bg-card/50 p-4 xl:p-6 flex flex-col h-full overflow-hidden">
       <div className="mb-4 flex items-center gap-2 flex-none">
         <GitCommitHorizontal className="size-5 text-foreground" />
         <h2 className="font-semibold">Changes</h2>
       </div>
 
       <div className="flex-1 flex flex-col gap-4 min-h-0">
-        <div className="flex-1 flex flex-col min-h-0 border border-border/50 rounded-md overflow-hidden bg-card/50">
+        <div className="flex-1 flex flex-col min-h-[80px] border border-border/50 rounded-md overflow-hidden bg-card/50">
           <div className="flex-1 overflow-y-auto min-h-0">
             <FileStaging
               files={files}
@@ -146,7 +146,7 @@ export const CommitPanel = forwardRef<HTMLTextAreaElement, CommitPanelProps>(({
             placeholder="Enter your commit message..."
             value={commitMessage}
             onChange={(e) => onCommitMessageChange(e.target.value)}
-            className="h-20 bg-background border-border font-mono resize-none"
+            className="h-16 xl:h-20 bg-background border-border font-mono resize-none"
           />
         </div>
 

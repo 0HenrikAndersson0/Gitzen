@@ -16,6 +16,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     { action: 'Focus commit message', mac: '⌘ShiftM', win: 'Ctrl+Shift+M' },
     { action: 'Open keyboard shortcuts', mac: '⌘/', win: 'Ctrl+/' },
   ];
+  const isMac = navigator.platform.toUpperCase().includes('MAC');
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -27,27 +28,31 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 gap-y-2">
-          <div className="grid grid-cols-12 gap-4 pb-2 border-b border-border text-muted-foreground text-sm font-medium uppercase tracking-wider">
-            <div className="col-span-6">Action</div>
-            <div className="col-span-3">macOS</div>
-            <div className="col-span-3">Windows/Linux</div>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-b border-border pb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground sm:grid-cols-[minmax(0,1fr)_100px_140px] sm:gap-4 sm:text-sm">
+            <div>Action</div>
+            <div>{isMac ? 'macOS' : 'Windows/Linux'}</div>
+            <div className="hidden sm:block">{isMac ? 'Windows/Linux' : 'macOS'}</div>
           </div>
-          <div className="max-h-[60vh] overflow-y-auto pr-2 space-y-1 custom-scrollbar">
-            {shortcuts.map((shortcut) => (
-              <div key={shortcut.action} className="grid grid-cols-12 gap-4 py-2 hover:bg-accent/50 rounded px-2 transition-colors items-center">
-                <div className="col-span-6 text-sm text-foreground font-medium">{shortcut.action}</div>
-                <div className="col-span-3">
-                  <span className="inline-flex items-center justify-center min-w-[2rem] px-2 py-1 text-xs font-mono font-medium text-muted-foreground bg-secondary rounded border border-border shadow-sm">
-                    {shortcut.mac}
-                  </span>
+          <div className="max-h-[60vh] space-y-1 overflow-y-auto pr-1 custom-scrollbar">
+            {shortcuts.map((shortcut) => {
+              const currentShortcut = isMac ? shortcut.mac : shortcut.win;
+              const otherShortcut = isMac ? shortcut.win : shortcut.mac;
+              return (
+                <div key={shortcut.action} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded px-1 py-2 transition-colors hover:bg-accent/50 sm:grid-cols-[minmax(0,1fr)_100px_140px] sm:gap-4 sm:px-2">
+                  <div className="min-w-0 text-sm font-medium text-foreground">{shortcut.action}</div>
+                  <div>
+                    <span className="inline-flex min-w-[2rem] items-center justify-center whitespace-nowrap rounded border border-border bg-secondary px-2 py-1 font-mono text-xs font-medium text-muted-foreground shadow-sm">
+                      {currentShortcut}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block">
+                    <span className="inline-flex min-w-[2rem] items-center justify-center whitespace-nowrap rounded border border-border bg-secondary px-2 py-1 font-mono text-xs font-medium text-muted-foreground shadow-sm">
+                      {otherShortcut}
+                    </span>
+                  </div>
                 </div>
-                <div className="col-span-3">
-                  <span className="inline-flex items-center justify-center min-w-[2rem] px-2 py-1 text-xs font-mono font-medium text-muted-foreground bg-secondary rounded border border-border shadow-sm">
-                    {shortcut.win}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </DialogContent>

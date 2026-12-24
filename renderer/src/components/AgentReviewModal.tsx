@@ -77,20 +77,20 @@ export function AgentReviewModal({ files, onClose, onSubmitFeedback }: AgentRevi
     <div className="fixed inset-0 z-50 flex bg-background/80 backdrop-blur-sm">
       <div className="flex-1 flex flex-col bg-background m-4 md:m-8 lg:m-12 border border-border shadow-2xl rounded-lg overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/30">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="bg-primary/10 p-2 rounded-md">
               <GitCommit className="w-5 h-5 text-primary" />
             </div>
             <div>
-              <h2 className="font-semibold">Code Review</h2>
-              <div className="text-xs text-muted-foreground">
+              <h2 className="whitespace-nowrap font-semibold">Code Review</h2>
+              <div className="whitespace-nowrap text-xs text-muted-foreground">
                 Reviewing {files.length} changed file{files.length === 1 ? '' : 's'}
               </div>
             </div>
           </div>
           
-          <div className="flex items-center gap-3">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:gap-3">
             <div className="flex bg-muted rounded-md p-0.5 border border-border/50">
               <button
                 className={`px-3 py-1 text-xs rounded-sm transition-colors ${viewMode === 'unified' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
@@ -112,14 +112,15 @@ export function AgentReviewModal({ files, onClose, onSubmitFeedback }: AgentRevi
                 onClose();
               }}
               disabled={draftFeedbacks.length === 0}
-              className="flex items-center gap-2 px-4 py-1.5 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+              className="flex items-center gap-2 whitespace-nowrap rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
               Send {draftFeedbacks.length > 0 ? draftFeedbacks.length : ''} Feedback
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label="Close code review"
             >
               <X className="w-5 h-5" />
             </button>
@@ -127,7 +128,7 @@ export function AgentReviewModal({ files, onClose, onSubmitFeedback }: AgentRevi
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-auto bg-muted/10 p-6">
+        <div className="flex-1 overflow-auto bg-muted/10 p-2 sm:p-6">
           <div className="max-w-6xl mx-auto flex flex-col gap-8 pb-12">
             {loading ? (
               <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-4">
@@ -146,9 +147,9 @@ export function AgentReviewModal({ files, onClose, onSubmitFeedback }: AgentRevi
                 return (
                   <div key={file.path} className="border border-border rounded-md overflow-hidden bg-background shadow-sm">
                     <div className="px-4 py-2 border-b border-border bg-muted/40 flex items-center justify-between sticky top-0 z-20 backdrop-blur-sm">
-                      <div className="flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-muted-foreground" />
-                        <span className="font-medium text-sm">{file.path}</span>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FileText className="h-4 w-4 flex-none text-muted-foreground" />
+                        <span className="truncate text-sm font-medium" title={file.path}>{file.path}</span>
                         {fileFeedbacks.length > 0 && (
                           <span className="bg-primary/20 text-primary px-2 py-0.5 rounded-full ml-2 text-xs">
                             {fileFeedbacks.length} draft{fileFeedbacks.length > 1 ? 's' : ''}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { CloneRepo } from './components/CloneRepo';
 import { OpenRepo } from './components/OpenRepo';
 import { CommitPanel } from './components/CommitPanel';
@@ -27,7 +27,7 @@ import { SubmodulesPanel } from './components/SubmodulesPanel';
 import { TourPromptModal } from './components/TourPromptModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './components/ui/dialog';
-import { GripVertical } from 'lucide-react';
+import { GitBranch, GitCommitHorizontal, GripVertical, History } from 'lucide-react';
 
 import { VirtualTour } from './components/VirtualTour';
 
@@ -112,6 +112,18 @@ export default function App() {
   const [leftPanelWidth, setLeftPanelWidth] = useState(250); // px
   const [rightPanelWidth, setRightPanelWidth] = useState(350); // px
   const [isResizing, setIsResizing] = useState<'left' | 'right' | null>(null);
+  const [compactPanel, setCompactPanel] = useState<'history' | 'branches' | 'changes'>('history');
+  const [showActivityLog, setShowActivityLog] = useState(() => window.innerHeight > 700);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-height: 700px)');
+    const updateActivityLog = (event: MediaQueryListEvent | MediaQueryList) => {
+      setShowActivityLog(!event.matches);
+    };
+    updateActivityLog(mediaQuery);
+    mediaQuery.addEventListener('change', updateActivityLog);
+    return () => mediaQuery.removeEventListener('change', updateActivityLog);
+  }, []);
 
   useEffect(() => {
     if (!isResizing) return;
@@ -385,6 +397,7 @@ export default function App() {
     setShowShortcutsModal,
     setShowLeftPanel,
     setShowBottomPanel,
+    setCompactPanel,
     performFetch: gitState.performFetch,
     handleCommit,
     refreshStatusInternal,
@@ -396,7 +409,7 @@ export default function App() {
   });
 
   return (
-    <div className="h-screen bg-background text-foreground p-4 flex flex-col gap-4">
+    <div className="h-screen min-w-0 overflow-hidden bg-background text-foreground p-2 sm:p-4 flex flex-col gap-2 sm:gap-4">
       <SplashScreen visible={showSplash} />
       {isLoading && (
         <LoadingOverlay 
@@ -501,6 +514,33 @@ export default function App() {
         </div>
       )}
 
+      {repoName && !showGraphs && !showAgentSession && (
+        <div className="grid flex-none grid-cols-3 gap-1 rounded-lg border border-border bg-card p-1 xl:hidden" aria-label="Repository panels">
+          {([
+            { id: 'history', label: 'History', icon: History },
+            { id: 'branches', label: 'Branches', icon: GitBranch },
+            { id: 'changes', label: 'Changes', icon: GitCommitHorizontal },
+          ] as const).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              id={`compact-panel-${id}`}
+              type="button"
+              onClick={() => setCompactPanel(id)}
+              aria-pressed={compactPanel === id}
+              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-colors ${
+                compactPanel === id ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              }`}
+            >
+              <Icon className="size-4 flex-none" />
+              <span className="truncate">{label}</span>
+              {id === 'changes' && files.length > 0 && (
+                <span className="flex-none rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">{files.length}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-row">
         {showGraphs && repoName ? (
           <div className="flex-1 h-full overflow-hidden flex flex-col min-w-0">
@@ -519,9 +559,13 @@ export default function App() {
         ) : (
           <>
             {/* Column 1: Left Sidebar - Branches & Tags */}
-            {repoName && showLeftPanel && (
+            {repoName && (
               <>
-                <div style={{ width: leftPanelWidth }} className="flex flex-col h-full overflow-y-auto min-w-0 min-h-0 scrollbar-none pr-2 shrink-0" id="tour-branches-panel">
+                <div
+                  style={{ '--left-panel-width': `${leftPanelWidth}px` } as CSSProperties}
+                  className={`${compactPanel === 'branches' ? 'flex' : 'hidden'} ${showLeftPanel ? 'xl:flex' : 'xl:hidden'} w-full xl:w-[var(--left-panel-width)] flex-col h-full overflow-y-auto min-w-0 min-h-0 scrollbar-none xl:pr-2 shrink-0`}
+                  id="tour-branches-panel"
+                >
                   <BranchesPanel
                     currentBranch={currentBranch}
                     localBranches={localBranches}
@@ -577,7 +621,7 @@ export default function App() {
                 
                 {/* Drag Handle Left */}
                 <div
-                  className="relative flex w-1 cursor-col-resize items-center justify-center bg-transparent transition-all after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border hover:after:w-1 hover:after:bg-primary/50 group shrink-0 z-10"
+                  className={`relative hidden ${showLeftPanel ? 'xl:flex' : ''} w-1 cursor-col-resize items-center justify-center bg-transparent transition-all after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border hover:after:w-1 hover:after:bg-primary/50 group shrink-0 z-10`}
                   onMouseDown={(e) => { e.preventDefault(); setIsResizing('left'); }}
                 >
                   <div className="z-10 flex h-4 w-3 items-center justify-center rounded-sm border bg-border shadow-sm opacity-0 group-hover:opacity-100 transition-opacity">
@@ -588,7 +632,7 @@ export default function App() {
             )}
 
             {/* Column 2: Main Content Area - Graph or Repo Selector */}
-            <div className={`flex-1 h-full w-full flex flex-col min-w-0 ${showLeftPanel ? 'pl-2' : ''} ${showBottomPanel ? 'pr-2' : ''}`}>
+            <div className={`${compactPanel === 'history' ? 'flex' : 'hidden'} xl:flex flex-1 h-full w-full flex-col min-w-0 ${showLeftPanel ? 'xl:pl-2' : ''} ${showBottomPanel ? 'xl:pr-2' : ''}`}>
               {!repoName ? (
                 <div className="rounded-lg border border-border bg-card/50 overflow-hidden h-full">
                   <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as 'clone' | 'open')} className="h-full flex flex-col">
@@ -643,11 +687,11 @@ export default function App() {
             </div>
 
             {/* Column 3: Right Sidebar - Changes & Activity Log */}
-            {repoName && showBottomPanel && (
+            {repoName && (
               <>
                 {/* Drag Handle Right */}
                 <div
-                  className="relative flex w-1 cursor-col-resize items-center justify-center bg-transparent transition-all after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border hover:after:w-1 hover:after:bg-primary/50 group shrink-0 z-10"
+                  className={`relative hidden ${showBottomPanel ? 'xl:flex' : ''} w-1 cursor-col-resize items-center justify-center bg-transparent transition-all after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-border hover:after:w-1 hover:after:bg-primary/50 group shrink-0 z-10`}
                   onMouseDown={(e) => { e.preventDefault(); setIsResizing('right'); }}
                 >
                   <div className="z-10 flex h-4 w-3 items-center justify-center rounded-sm border bg-border shadow-sm opacity-0 group-hover:opacity-100 transition-opacity">
@@ -655,8 +699,12 @@ export default function App() {
                   </div>
                 </div>
 
-                <div style={{ width: rightPanelWidth }} className="flex flex-col h-full min-w-0 min-h-0 pl-2 shrink-0" id="tour-commit-panel">
-                  <div className="flex-1 min-h-0">
+                <div
+                  style={{ '--right-panel-width': `${rightPanelWidth}px` } as CSSProperties}
+                  className={`${compactPanel === 'changes' ? 'flex' : 'hidden'} ${showBottomPanel ? 'xl:flex' : 'xl:hidden'} w-full xl:w-[var(--right-panel-width)] flex-col h-full min-w-0 min-h-0 overflow-y-auto pr-1 xl:pl-2 shrink-0`}
+                  id="tour-commit-panel"
+                >
+                  <div className="flex-1 min-h-[400px]">
                     <CommitPanel
                       ref={commitMessageTextareaRef}
                       files={files}
@@ -680,8 +728,12 @@ export default function App() {
                       hasCommits={commits.length > 0}
                     />
                   </div>
-                  <div className="h-[25%] min-h-[150px] flex-none mt-4" id="tour-activity-log">
-                    <ActivityLog logs={logs} />
+                  <div className={`${showActivityLog ? 'h-[25%] min-h-[140px]' : 'h-[54px]'} flex-none mt-4`} id="tour-activity-log">
+                    <ActivityLog
+                      logs={logs}
+                      collapsed={!showActivityLog}
+                      onToggleCollapse={() => setShowActivityLog(prev => !prev)}
+                    />
                   </div>
                 </div>
               </>
@@ -806,12 +858,18 @@ export default function App() {
           setHasSeenTour(true);
         }}
       />
-      <VirtualTour 
-        run={runTour} 
+      <VirtualTour
+        run={runTour}
+        onStepChange={(target) => {
+          if (target === '#tour-branches-panel') setCompactPanel('branches');
+          if (target === '#tour-commit-graph') setCompactPanel('history');
+          if (target === '#tour-commit-panel' || target === '#tour-activity-log') setCompactPanel('changes');
+          if (target === '#tour-activity-log') setShowActivityLog(true);
+        }}
         onFinish={() => {
           setRunTour(false);
           setHasSeenTour(true);
-        }} 
+        }}
       />
       <Toaster visibleToasts={1} richColors />
     </div>
