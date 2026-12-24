@@ -127,11 +127,11 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                     }`}
                                                 onClick={() => isSelectable && onToggleLine?.(hunkIndex, lineIndex)}
                                             >
-                                            <div className="flex w-[120px] flex-shrink-0 select-none border-r border-border/50 sticky left-0 bg-inherit z-10 items-center">
-                                                <span className="w-12 px-2 text-right text-muted-foreground/60 select-none">
+                                            <div className="flex w-[88px] sm:w-[120px] flex-shrink-0 select-none border-r border-border/50 sticky left-0 bg-inherit z-10 items-center">
+                                                <span className="w-8 px-1 sm:w-12 sm:px-2 text-right text-muted-foreground/60 select-none">
                                                     {line.oldLineNumber || ''}
                                                 </span>
-                                                <span className="w-12 px-2 text-right text-muted-foreground/60 select-none">
+                                                <span className="w-8 px-1 sm:w-12 sm:px-2 text-right text-muted-foreground/60 select-none">
                                                     {line.newLineNumber || ''}
                                                 </span>
                                                 {!readOnly && (
@@ -149,7 +149,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                 )}
                                             </div>
 
-                                            <div className={`flex flex-1 px-4 whitespace-pre-wrap break-all ${line.type === 'add'
+                                            <div className={`flex flex-1 px-4 whitespace-pre ${line.type === 'add'
                                                 ? 'text-emerald-700 dark:text-emerald-300'
                                                 : line.type === 'remove'
                                                     ? 'text-red-700 dark:text-red-300'
@@ -178,7 +178,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                         {/* Inline Comment Input Box */}
                                         {activeCommentKey === `${hunkIndex}-${lineIndex}` && (
                                             <div className="flex border-y border-border/50 bg-card p-3 shadow-inner my-0.5">
-                                                <div className="w-[120px] shrink-0 border-r border-border/50 bg-inherit z-10" />
+                                                <div className="w-[88px] sm:w-[120px] shrink-0 border-r border-border/50 bg-inherit z-10" />
                                                 <div className="flex-1 px-4 flex flex-col gap-2">
                                                     <textarea
                                                         autoFocus
@@ -227,7 +227,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                         {/* Display Existing Draft Comments */}
                                         {draftComments.filter(c => c.hunkIndex === hunkIndex && c.lineIndex === lineIndex).map((comment, idx) => (
                                             <div key={`comment-${idx}`} className="flex border-y border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-950/20 p-2 my-0.5">
-                                                <div className="w-[120px] shrink-0 border-r border-border/50 bg-inherit z-10" />
+                                                <div className="w-[88px] sm:w-[120px] shrink-0 border-r border-border/50 bg-inherit z-10" />
                                                 <div className="flex-1 px-4 flex justify-between items-start gap-4">
                                                     <div className="text-sm font-sans text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
                                                         <span className="font-semibold text-xs uppercase bg-emerald-200 dark:bg-emerald-800/50 px-1.5 py-0.5 rounded text-emerald-800 dark:text-emerald-300 mr-2">Draft</span>
@@ -357,7 +357,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                     }`}
                                                 onClick={() => isSelectable && onToggleLine?.(hunkIndex, idx)}
                                             >
-                                                <div className="flex w-[80px] flex-shrink-0 select-none border-r border-border/50 sticky left-0 bg-inherit z-10 items-center justify-end px-2">
+                                                <div className="flex w-[64px] sm:w-[80px] flex-shrink-0 select-none border-r border-border/50 sticky left-0 bg-inherit z-10 items-center justify-end px-2">
                                                     {!readOnly && isSelectable && (
                                                         <input
                                                             type="checkbox"
@@ -367,12 +367,12 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                             data-checked={isSelected}
                                                         />
                                                     )}
-                                                    <span className="text-right text-muted-foreground/60 w-10">
+                                                    <span className="text-right text-muted-foreground/60 w-8 sm:w-10">
                                                         {side === 'left' ? line.oldLineNumber : line.newLineNumber}
                                                     </span>
                                                 </div>
 
-                                                <div className={`flex flex-1 px-4 whitespace-pre-wrap break-all ${line.type === 'add'
+                                                <div className={`flex flex-1 px-4 whitespace-pre ${line.type === 'add'
                                                     ? 'text-emerald-700 dark:text-emerald-300'
                                                     : line.type === 'remove'
                                                         ? 'text-red-700 dark:text-red-300'
@@ -416,7 +416,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                             {/* Inline Comment Input Box */}
                                             {(activeCommentKey === `${hunkIndex}-${row.left?.idx}` || activeCommentKey === `${hunkIndex}-${row.right?.idx}`) && (
                                                 <div className="flex border-y border-border/50 bg-card p-3 shadow-inner my-0.5">
-                                                    <div className="w-[80px] shrink-0 bg-inherit z-10" />
+                                                    <div className="w-[64px] sm:w-[80px] shrink-0 bg-inherit z-10" />
                                                     <div className="flex-1 px-4 flex flex-col gap-2">
                                                         <textarea
                                                             autoFocus
@@ -471,7 +471,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                             {/* Display Existing Draft Comments */}
                                             {draftComments.filter(c => c.hunkIndex === hunkIndex && (c.lineIndex === row.left?.idx || c.lineIndex === row.right?.idx)).map((comment, idx) => (
                                                 <div key={`comment-${idx}`} className="flex border-y border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-950/20 p-2 my-0.5">
-                                                    <div className="w-[80px] shrink-0 bg-inherit z-10" />
+                                                    <div className="w-[64px] sm:w-[80px] shrink-0 bg-inherit z-10" />
                                                     <div className="flex-1 px-4 flex justify-between items-start gap-4">
                                                         <div className="text-sm font-sans text-emerald-800 dark:text-emerald-200 whitespace-pre-wrap">
                                                             <span className="font-semibold text-xs uppercase bg-emerald-200 dark:bg-emerald-800/50 px-1.5 py-0.5 rounded text-emerald-800 dark:text-emerald-300 mr-2">Draft</span>

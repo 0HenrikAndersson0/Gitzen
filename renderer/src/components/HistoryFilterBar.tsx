@@ -25,8 +25,8 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 bg-card border-b border-border shadow-sm text-sm transition-all">
-      <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+    <div className="grid max-h-[50%] grid-cols-1 items-center gap-2 overflow-y-auto border-b border-border bg-card p-3 text-sm shadow-sm transition-all sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[minmax(200px,1.5fr)_repeat(4,minmax(140px,1fr))_auto]">
+      <div className="flex min-w-0 items-center gap-2">
         <Search className="h-4 w-4 text-muted-foreground shrink-0" />
         <Input
           placeholder="Search commit messages..."
@@ -37,7 +37,7 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
         />
       </div>
       
-      <div className="flex items-center gap-2 flex-1 min-w-[150px]">
+      <div className="flex min-w-0 items-center gap-2">
         <User className="h-4 w-4 text-muted-foreground shrink-0" />
         <Input
           placeholder="Author"
@@ -48,7 +48,7 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
         />
       </div>
 
-      <div className="flex items-center gap-2 flex-1 min-w-[150px]">
+      <div className="flex min-w-0 items-center gap-2">
         <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
         <Input
           placeholder="Changed File Path"
@@ -59,7 +59,7 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
         />
       </div>
 
-      <div className="flex items-center gap-2 w-[160px]">
+      <div className="flex w-full min-w-0 items-center gap-2">
         <Calendar className="h-4 w-4 text-muted-foreground shrink-0" />
         <Input
           type="date"
@@ -73,7 +73,7 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
         />
       </div>
 
-      <div className="flex items-center gap-2 w-[160px]">
+      <div className="flex w-full min-w-0 items-center gap-2">
         <Calendar className="h-4 w-4 text-muted-foreground shrink-0" />
         <Input
           type="date"
@@ -87,7 +87,7 @@ export function HistoryFilterBar({ filters, onChange, onApply, onClear }: Histor
         />
       </div>
 
-      <div className="flex items-center gap-2 ml-auto shrink-0 pl-2 border-l border-border">
+      <div className="flex min-w-0 items-center justify-end gap-2 2xl:border-l 2xl:border-border 2xl:pl-2">
         {hasFilters && (
           <Button 
             variant="ghost" 

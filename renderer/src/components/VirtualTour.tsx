@@ -4,9 +4,10 @@ import { Joyride, CallBackProps, STATUS, Step } from 'react-joyride';
 interface VirtualTourProps {
   run: boolean;
   onFinish: () => void;
+  onStepChange?: (target: string) => void;
 }
 
-export function VirtualTour({ run, onFinish }: VirtualTourProps) {
+export function VirtualTour({ run, onFinish, onStepChange }: VirtualTourProps) {
   const [steps] = useState<Step[]>([
     {
       target: '#tour-repo-header',
@@ -53,6 +54,10 @@ export function VirtualTour({ run, onFinish }: VirtualTourProps) {
   const handleJoyrideCallback = (data: CallBackProps) => {
     const { status } = data;
     const finishedStatuses: string[] = [STATUS.FINISHED, STATUS.SKIPPED];
+
+    if (data.type === 'step:before' && typeof data.step.target === 'string') {
+      onStepChange?.(data.step.target);
+    }
     
     if (finishedStatuses.includes(status)) {
       onFinish();

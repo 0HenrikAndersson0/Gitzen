@@ -226,6 +226,9 @@ export const CommitGraph = memo(function CommitGraph({
   const listRef = useRef<List>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ height: 0, width: 0 });
+  const showDate = dimensions.width >= 480;
+  const showAuthor = dimensions.width >= 650;
+  const showRefs = dimensions.width >= 520;
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; commitHash: string } | null>(null);
   const [dropMenu, setDropMenu] = useState<{ x: number; y: number; source: string; target: string } | null>(null);
@@ -384,6 +387,7 @@ export const CommitGraph = memo(function CommitGraph({
     const node = nodes[index];
     if (!node) return null;
     const commit = commitsWithTags.find(c => c.id === node.id) || node.commit;
+    const commitSubject = commit.message.split(/\r?\n/, 1)[0];
     const isCurrentHead = node.id === currentBranchHeadId;
 
     return (
@@ -408,11 +412,13 @@ export const CommitGraph = memo(function CommitGraph({
 
         {/* Message column — takes remaining space */}
         <div className="flex-1 min-w-0 flex items-center gap-2 px-2 overflow-hidden">
-          <p className="font-medium text-foreground text-sm truncate min-w-0 flex-shrink">{commit.message}</p>
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            {commit.branch && (
-              <span 
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] border cursor-move transition-transform active:scale-95 ${getBranchBadgeStyle(commit.branch)}`}
+          <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={commitSubject}>{commitSubject}</p>
+          {showRefs && (
+            <div className="flex max-w-[55%] min-w-0 flex-shrink-0 items-center gap-1.5 overflow-hidden">
+              {commit.branch && (
+              <span
+                title={commit.branch}
+                className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-[10px] border cursor-move transition-transform active:scale-95 ${getBranchBadgeStyle(commit.branch)}`}
                 draggable
                 onDragStart={(e) => {
                   e.dataTransfer.setData('application/gitzen-branch', commit.branch!);
@@ -438,31 +444,36 @@ export const CommitGraph = memo(function CommitGraph({
                 {commit.branch}
               </span>
             )}
-            {commit.tags && commit.tags.map(tag => (
-              <span key={tag} className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20"><Tag className="h-2 w-2" />{tag}</span>
-            ))}
+              {commit.tags && commit.tags.map(tag => (
+                <span key={tag} className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-amber-200 bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-600 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400"><Tag className="h-2 w-2" />{tag}</span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Author column — resizable when there is enough room */}
+        {showAuthor && (
+          <div
+            className={`flex-shrink-0 px-2 text-xs text-muted-foreground truncate border-l border-border/20 transition-colors ${resizingColumn === 'author' ? 'bg-primary/8' : ''}`}
+            style={{ width: colWidths.author }}
+            title={commit.author}
+          >
+            {commit.author}
           </div>
-        </div>
+        )}
 
-        {/* Author column — resizable */}
-        <div
-          className={`flex-shrink-0 px-2 text-xs text-muted-foreground truncate border-l border-border/20 transition-colors ${resizingColumn === 'author' ? 'bg-primary/8' : ''}`}
-          style={{ width: colWidths.author }}
-          title={commit.author}
-        >
-          {commit.author}
-        </div>
-
-        {/* Date column — resizable */}
-        <div
-          className={`flex-shrink-0 px-2 pr-4 text-xs text-muted-foreground text-right border-l border-border/20 transition-colors ${resizingColumn === 'date' ? 'bg-primary/8' : ''}`}
-          style={{ width: colWidths.date }}
-        >
-          {formatTime(commit.timestamp)}
-        </div>
+        {/* Date column — resizable when there is enough room */}
+        {showDate && (
+          <div
+            className={`flex-shrink-0 px-2 pr-4 text-xs text-muted-foreground text-right border-l border-border/20 transition-colors ${resizingColumn === 'date' ? 'bg-primary/8' : ''}`}
+            style={{ width: colWidths.date }}
+          >
+            {formatTime(commit.timestamp)}
+          </div>
+        )}
       </div>
     );
-  }, [nodes, commitsWithTags, currentBranchHeadId, hoveredCommitId, graphColWidth, colWidths, resizingColumn, formatTime]);
+  }, [nodes, commitsWithTags, currentBranchHeadId, hoveredCommitId, graphColWidth, colWidths, resizingColumn, formatTime, showAuthor, showDate, showRefs]);
 
   if (commits.length === 0) {
     return (
@@ -475,9 +486,10 @@ export const CommitGraph = memo(function CommitGraph({
 
   return (
     <div className="rounded-lg border border-border bg-card/50 overflow-hidden flex flex-col h-full">
-      <div className="p-6 pb-4 flex items-center gap-2 border-b border-border flex-none">
-        <GitBranch className="h-5 w-5 text-emerald-600 dark:text-emerald-400" /><h2 className="font-semibold text-foreground">Commit History</h2>
-        <span className="ml-auto text-sm text-muted-foreground">{commits.length} commit{commits.length !== 1 ? 's' : ''}</span>
+      <div className="flex flex-none items-center gap-2 border-b border-border p-4 xl:p-6 xl:pb-4">
+        <GitBranch className="h-5 w-5 flex-none text-emerald-600 dark:text-emerald-400" />
+        <h2 className="whitespace-nowrap font-semibold text-foreground">Commit History</h2>
+        <span className="ml-auto flex-none whitespace-nowrap text-xs text-muted-foreground sm:text-sm">{commits.length} commit{commits.length !== 1 ? 's' : ''}</span>
       </div>
 
       {/* Column header row */}
@@ -486,20 +498,24 @@ export const CommitGraph = memo(function CommitGraph({
           <span className="px-2">Graph</span>
         </div>
         <div className="flex-1 min-w-0 px-2">Message</div>
-        <div
-          className={`flex-shrink-0 px-2 border-l border-border/20 cursor-col-resize transition-colors hover:bg-muted/60 ${resizingColumn === 'author' ? 'bg-primary/15 text-foreground' : ''}`}
-          style={{ width: colWidths.author }}
-          onMouseDown={authorDragDown}
-        >
-          Author
-        </div>
-        <div
-          className={`flex-shrink-0 px-2 pr-4 border-l border-border/20 text-right cursor-col-resize transition-colors hover:bg-muted/60 ${resizingColumn === 'date' ? 'bg-primary/15 text-foreground' : ''}`}
-          style={{ width: colWidths.date }}
-          onMouseDown={dateDragDown}
-        >
-          Date
-        </div>
+        {showAuthor && (
+          <div
+            className={`flex-shrink-0 px-2 border-l border-border/20 cursor-col-resize transition-colors hover:bg-muted/60 ${resizingColumn === 'author' ? 'bg-primary/15 text-foreground' : ''}`}
+            style={{ width: colWidths.author }}
+            onMouseDown={authorDragDown}
+          >
+            Author
+          </div>
+        )}
+        {showDate && (
+          <div
+            className={`flex-shrink-0 px-2 pr-4 border-l border-border/20 text-right cursor-col-resize transition-colors hover:bg-muted/60 ${resizingColumn === 'date' ? 'bg-primary/15 text-foreground' : ''}`}
+            style={{ width: colWidths.date }}
+            onMouseDown={dateDragDown}
+          >
+            Date
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 bg-background relative" ref={measureRef}>

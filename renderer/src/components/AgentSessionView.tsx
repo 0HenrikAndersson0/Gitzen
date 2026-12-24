@@ -125,22 +125,22 @@ export const AgentSessionView: React.FC<AgentSessionViewProps> = ({
   return (
     <div className="flex flex-col h-full bg-background border border-border rounded-lg overflow-hidden">
       {/* Control Header */}
-      <div className="flex-none flex items-center justify-between p-3 border-b border-border bg-card/50">
-        <div className="flex items-center gap-3">
-          <TerminalIcon className="size-5 text-primary" />
-          <h2 className="font-semibold text-foreground">Agent Session</h2>
-          <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-card/50 p-3 md:justify-between">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <TerminalIcon className="size-5 flex-none text-primary" />
+          <h2 className="whitespace-nowrap font-semibold text-foreground">Agent Session</h2>
+          <span className="hidden max-w-[160px] truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground sm:inline" title={currentBranch}>
             {currentBranch}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end">
           {files.length > 0 && (
             <Button 
               onClick={() => setShowReviewModal(true)} 
               size="sm" 
               variant="outline" 
-              className="h-8 border-white/30 text-white hover:bg-white/10"
+              className="h-8 whitespace-nowrap border-white/30 text-white hover:bg-white/10"
             >
               <CodeSquare className="size-3.5 mr-1.5" />
               Start Code Review
@@ -148,7 +148,7 @@ export const AgentSessionView: React.FC<AgentSessionViewProps> = ({
           )}
 
           <Select value={provider} onValueChange={setProvider} disabled={isActive}>
-            <SelectTrigger className="w-[140px] h-8 text-xs">
+            <SelectTrigger className="h-8 w-full text-xs sm:w-[140px]">
               <SelectValue placeholder="Select Provider" />
             </SelectTrigger>
             <SelectContent>
@@ -176,12 +176,12 @@ export const AgentSessionView: React.FC<AgentSessionViewProps> = ({
           </Select>
 
           {!isActive ? (
-            <Button onClick={startSession} size="sm" className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white" disabled={!sessionId}>
+            <Button onClick={startSession} size="sm" className="h-8 whitespace-nowrap bg-emerald-600 text-white hover:bg-emerald-700" disabled={!sessionId}>
               <Play className="size-3.5 mr-1.5" />
               Start Agent
             </Button>
           ) : (
-            <Button onClick={stopSession} size="sm" variant="destructive" className="h-8">
+            <Button onClick={stopSession} size="sm" variant="destructive" className="h-8 whitespace-nowrap">
               <Square className="size-3.5 mr-1.5" />
               Stop Agent
             </Button>
@@ -222,7 +222,7 @@ export const AgentSessionView: React.FC<AgentSessionViewProps> = ({
               <div className="text-center">
                 <TerminalIcon className="size-12 mx-auto mb-4 opacity-20" />
                 <p>Click "Start Agent" to initialize the session.</p>
-                <p className="mt-2 opacity-50">Context: {repoPath}</p>
+                <p className="mx-auto mt-2 max-w-full break-all px-4 opacity-50">Context: {repoPath}</p>
               </div>
             </div>
           )}

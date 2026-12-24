@@ -76,6 +76,16 @@ TSC will automatically watch for changes in the main process. If you only need t
 npm run compile
 ```
 
+### Testing
+
+Run the unit tests with `npm test`. The responsive Electron UI checks can be run with:
+
+```bash
+npm run test:ui
+```
+
+The UI test starts Vite if needed, launches Electron with an isolated profile, checks seven window sizes, and saves screenshots to `test-results/ui-responsive/`.
+
 ## 🛠 Architecture & Tech Stack
 
 - **Runtime (Main Process):** Electron, Node.js (`/src`)
