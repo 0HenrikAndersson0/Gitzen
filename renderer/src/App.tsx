@@ -454,7 +454,7 @@ export default function App() {
           onOpenNew={handleOpenNewRepo}
           onOpenSettings={() => setShowSettingsDialog(true)}
           onPush={handlePush}
-          onPull={handlePull}
+          onPull={() => handlePull()}
           onFetch={handleFetch}
           onStash={() => setShowStashDialog(true)}
           onShowReflog={() => setShowReflog(true)}

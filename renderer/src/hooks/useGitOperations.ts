@@ -429,12 +429,14 @@ export function useGitOperations({
   };
 
   const handlePull = async (strategy?: PullStrategy) => {
+    // Also invoked directly as a click handler, which passes the event as the first argument
+    const requestedStrategy: PullStrategy | undefined = typeof strategy === 'string' ? strategy : undefined;
     const branchLabel = currentBranch || 'detached HEAD';
-    const strategyLabel = strategy ? ` (${strategy})` : '';
+    const strategyLabel = requestedStrategy ? ` (${requestedStrategy})` : '';
     addLog('info', `Pulling from origin/${branchLabel}${strategyLabel}...`);
     await withLoading(`Pulling from origin/${branchLabel}...`, async () => {
       try {
-        const result = await window.electronAPI.gitPull('origin', currentBranch, undefined, strategy);
+        const result = await window.electronAPI.gitPull('origin', currentBranch, undefined, requestedStrategy);
         if (result.success) {
           setHasCredentials(true);
           addLog('success', `Successfully pulled from origin/${branchLabel}`);
@@ -448,6 +450,10 @@ export function useGitOperations({
           addLog('error', errorMsg);
           if (!checkAuthError(errorMsg, false, result.errorType)) {
             if (result.errorType === 'MergeConflictError') {
+              const conflictedResult = await window.electronAPI.getConflictedFiles();
+              if (conflictedResult.success && conflictedResult.files) {
+                setConflictedFiles(conflictedResult.files);
+              }
               setShowMergeConflictDialog(true);
               toast.error('Pull resulted in merge conflicts. Please resolve them.');
               await refreshStatusInternal();
