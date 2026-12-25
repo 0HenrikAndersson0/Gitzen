@@ -266,6 +266,71 @@ export function useGitOperations({
     });
   };
 
+  const handleIgnoreFile = async (filePath: string, scope: 'gitignore' | 'exclude') => {
+    await withLoading(scope === 'gitignore' ? `Ignoring ${filePath}...` : `Excluding ${filePath} locally...`, async () => {
+      try {
+        const result = await window.electronAPI.ignoreFile(filePath, scope);
+        if (result.success) {
+          addLog('success', result.alreadyIgnored
+            ? `${filePath} is already ignored`
+            : scope === 'gitignore' ? `Added ${filePath} to .gitignore` : `Excluded ${filePath} in .git/info/exclude`);
+          toast.success(result.alreadyIgnored ? `${filePath} is already ignored` : scope === 'gitignore' ? `Ignored ${filePath} (.gitignore)` : `Excluded ${filePath} locally`);
+          await refreshStatusInternal();
+        } else {
+          addLog('error', result.error || 'Failed to ignore file');
+          toast.error(result.error || 'Failed to ignore file');
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Failed to ignore file: ${msg}`);
+        toast.error(`Failed to ignore file: ${msg}`);
+      }
+    });
+  };
+
+  const handleMoveFile = async (oldPath: string, newPath: string): Promise<boolean> => {
+    let success = false;
+    await withLoading(`Moving ${oldPath} to ${newPath}...`, async () => {
+      try {
+        const result = await window.electronAPI.moveFile(oldPath, newPath);
+        if (result.success) {
+          success = true;
+          addLog('success', `Moved ${oldPath} to ${newPath}`);
+          toast.success(`Moved to ${newPath}`);
+          await refreshStatusInternal();
+        } else {
+          addLog('error', result.error || 'Failed to move file');
+          toast.error(result.error || 'Failed to move file');
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Failed to move file: ${msg}`);
+        toast.error(`Failed to move file: ${msg}`);
+      }
+    });
+    return success;
+  };
+
+  const handleToggleFileFlag = async (filePath: string, flag: 'assume-unchanged' | 'skip-worktree', enabled: boolean) => {
+    await withLoading(`${enabled ? 'Setting' : 'Clearing'} ${flag} for ${filePath}...`, async () => {
+      try {
+        const result = await window.electronAPI.setFileFlag(filePath, flag, enabled);
+        if (result.success) {
+          addLog('info', `${enabled ? 'Set' : 'Cleared'} ${flag} on ${filePath}`);
+          toast.success(`${filePath}: ${flag} ${enabled ? 'enabled' : 'disabled'}`);
+          await refreshStatusInternal();
+        } else {
+          addLog('error', result.error || 'Failed to update file flags');
+          toast.error(result.error || 'Failed to update file flags');
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Failed to update file flags: ${msg}`);
+        toast.error(`Failed to update file flags: ${msg}`);
+      }
+    });
+  };
+
   const handleStash = async (files?: string[], options?: StashOptions, message?: string) => {
     const scope = files && files.length > 0 ? `${files.length} selected file(s)` : 'changes';
     const extras = [
@@ -1638,6 +1703,9 @@ export function useGitOperations({
     handleToggleStage,
     handleRevertFile,
     handleDeleteFile,
+    handleIgnoreFile,
+    handleMoveFile,
+    handleToggleFileFlag,
     handleStash,
     handleApplyStash,
     handlePopStash,

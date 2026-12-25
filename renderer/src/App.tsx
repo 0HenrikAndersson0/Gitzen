@@ -23,6 +23,7 @@ import { ForcePushDialog } from './components/ForcePushDialog';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { InitGitFlowDialog } from './components/InitGitFlowDialog';
 import { ReflogDialog } from './components/ReflogDialog';
+import { CompareDialog } from './components/CompareDialog';
 import { StashDialog } from './components/StashDialog';
 import { StartGitFlowModal } from './components/StartGitFlowModal';
 import { AddSubmoduleModal } from './components/AddSubmoduleModal';
@@ -115,6 +116,8 @@ export default function App() {
   const [showAddSubmoduleModal, setShowAddSubmoduleModal] = useState(false);
   const [showReflog, setShowReflog] = useState(false);
   const [showStashDialog, setShowStashDialog] = useState(false);
+  const [showCompare, setShowCompare] = useState(false);
+  const [compareBase, setCompareBase] = useState<string | undefined>(undefined);
   const [leftPanelWidth, setLeftPanelWidth] = useState(250); // px
   const [rightPanelWidth, setRightPanelWidth] = useState(350); // px
   const [isResizing, setIsResizing] = useState<'left' | 'right' | null>(null);
@@ -214,6 +217,9 @@ export default function App() {
     handleRevertFiles,
     handleRevertFile,
     handleDeleteFile,
+    handleIgnoreFile,
+    handleMoveFile,
+    handleToggleFileFlag,
     handleStash,
     handleApplyStash,
     handlePopStash,
@@ -714,6 +720,10 @@ export default function App() {
                     onCreateBranchAt={handleCreateBranchAt}
                     onRevertCommit={handleRevertCommit}
                     onResetCommits={handleResetCommits}
+                    onCompare={(baseCommitHash) => {
+                      setCompareBase(baseCommitHash);
+                      setShowCompare(true);
+                    }}
                     onBranchDropAction={gitOps.handleBranchDropAction}
                   />
                 </div>
@@ -753,6 +763,9 @@ export default function App() {
                       onRevertFile={handleRevertFile}
 
                       onDeleteFile={handleDeleteFile}
+                      onIgnoreFile={handleIgnoreFile}
+                      onMoveFile={handleMoveFile}
+                      onToggleFileFlag={handleToggleFileFlag}
                       onRefresh={() => refreshStatus()}
                       commitMessage={commitMessage}
                       onCommitMessageChange={setCommitMessage}
@@ -826,6 +839,12 @@ export default function App() {
         onCheckoutCommit={handleCheckoutCommit}
         onCreateBranch={handleCreateBranchAt}
         onResetTo={handleResetCommits}
+      />
+
+      <CompareDialog
+        open={showCompare}
+        onOpenChange={setShowCompare}
+        initialBase={compareBase}
       />
 
       <ShortcutsModal

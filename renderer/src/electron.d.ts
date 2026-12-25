@@ -72,6 +72,25 @@ declare global {
 
   type GitResult = { success: boolean; error?: string; errorType?: string };
 
+  type DiffFileStatus = 'modified' | 'added' | 'deleted' | 'renamed';
+
+  interface DiffFile {
+    path: string;
+    oldPath?: string;
+    status: DiffFileStatus;
+    additions: number;
+    deletions: number;
+    diff: string;
+    isBinary: boolean;
+    isImage: boolean;
+    truncated?: boolean;
+  }
+
+  interface DiffGenerationOptions {
+    ignoreWhitespace?: boolean;
+    contextLines?: number;
+  }
+
   interface Worktree {
     path: string;
     head: string;
@@ -183,10 +202,20 @@ declare global {
       setRemoteUrl: (remote: string, url: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       getRemoteBranches: () => Promise<{ success: boolean; branches?: Array<{ name: string; remote: string }>; error?: string; errorType?: string }>;
       getTags: () => Promise<{ success: boolean; tags?: Array<{ name: string; commit: string; date: Date }>; error?: string; errorType?: string }>;
-      getCommitDiff: (commitHash: string) => Promise<{ success: boolean; files?: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string }>; error?: string; errorType?: string }>;
+      getCommitDiff: (commitHash: string, options?: DiffGenerationOptions) => Promise<{ success: boolean; files?: DiffFile[]; truncated?: boolean; error?: string; errorType?: string }>;
+      getCommitFileDiff: (commitHash: string, filePath: string, options?: DiffGenerationOptions) => Promise<{ success: boolean; diff?: string; truncated?: boolean; error?: string; errorType?: string }>;
+      compareRefs: (baseRef: string, targetRef: string, options?: DiffGenerationOptions, filePath?: string) => Promise<{ success: boolean; files?: DiffFile[]; truncated?: boolean; ahead?: number; behind?: number; error?: string; errorType?: string }>;
+      getBlob: (filePath: string, ref: string) => Promise<{ success: boolean; data?: string; size?: number; error?: string; errorType?: string }>;
+      ignoreFile: (filePath: string, scope?: 'gitignore' | 'exclude') => Promise<{ success: boolean; alreadyIgnored?: boolean; error?: string; errorType?: string }>;
+      revealInFileManager: (filePath: string) => Promise<GitResult>;
+      moveFile: (oldPath: string, newPath: string) => Promise<GitResult>;
+      getFileFlags: (filePath: string) => Promise<{ success: boolean; assumeUnchanged?: boolean; skipWorktree?: boolean; error?: string; errorType?: string }>;
+      setFileFlag: (filePath: string, flag: 'assume-unchanged' | 'skip-worktree', enabled: boolean) => Promise<GitResult>;
+      openDiffTool: (target: { path: string; staged?: boolean; baseRef?: string; targetRef?: string }) => Promise<GitResult>;
+      listFlaggedFiles: () => Promise<{ success: boolean; files?: Array<{ path: string; assumeUnchanged: boolean; skipWorktree: boolean }>; error?: string; errorType?: string }>;
       gitGetBranchDiff: (branchName: string) => Promise<{ success: boolean; baseBranch?: string; files?: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string }>; error?: string }>;
       gitGetAIBranchReview: (branchName: string) => Promise<{ success: boolean; summary?: string; explanation?: string; error?: string }>;
-      getFileDiff: (filePath: string, staged: boolean) => Promise<{ success: boolean; diff?: string; error?: string; errorType?: string }>;
+      getFileDiff: (filePath: string, staged: boolean, options?: DiffGenerationOptions) => Promise<{ success: boolean; diff?: string; truncated?: boolean; error?: string; errorType?: string }>;
       getFileBlame: (filePath: string, commitHash?: string) => Promise<{ success: boolean; blame?: Array<{ commitHash: string; author: string; date: string; lineNo: number; content: string; }>; error?: string; errorType?: string }>;
       applyPatch: (patch: string, options?: { reverse?: boolean; cached?: boolean }) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       revertFileChanges: (filePath: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;

@@ -1749,98 +1749,214 @@ export async function getTags(): Promise<{ success: boolean; tags?: Array<{ name
   }
 }
 
-export async function getCommitDiff(commitHash: string): Promise<{ success: boolean; files?: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string }>; error?: string; errorType?: string }> {
+export type DiffFileStatus = 'modified' | 'added' | 'deleted' | 'renamed';
+
+export interface DiffFile {
+  path: string;
+  /** Previous path for renames */
+  oldPath?: string;
+  status: DiffFileStatus;
+  additions: number;
+  deletions: number;
+  /** Raw unified diff text for this file (empty for truncated or binary files) */
+  diff: string;
+  isBinary: boolean;
+  isImage: boolean;
+  /** The diff was too large to return inline; fetch it per file or open an external tool */
+  truncated?: boolean;
+}
+
+export interface DiffGenerationOptions {
+  /** Ignore all whitespace differences (git diff -w) */
+  ignoreWhitespace?: boolean;
+  /** Number of context lines shown around each change (git diff -U<n>), default 3 */
+  contextLines?: number;
+}
+
+/** Diffs above this size are not returned inline; the UI offers per-file loading instead */
+const DIFF_MAX_BUFFER = 50 * 1024 * 1024;
+
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.avif', '.ico', '.tif', '.tiff', '.svg', '.heic']);
+
+export function isImagePath(filePath: string): boolean {
+  return IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+function applyDiffOptions(args: string[], options?: DiffGenerationOptions): string[] {
+  if (options?.ignoreWhitespace) args.push('--ignore-all-space');
+  if (options?.contextLines !== undefined && Number.isFinite(options.contextLines)) {
+    args.push(`-U${Math.max(0, Math.min(500, Math.floor(options.contextLines)))}`);
+  }
+  return args;
+}
+
+function isMaxBufferError(error: any): boolean {
+  return typeof error?.message === 'string' && error.message.includes('maxBuffer exceeded');
+}
+
+/**
+ * Splits a raw multi-file git diff into one entry per file.
+ * Shared by commit diffs, branch diffs and the compare view so they all agree on
+ * status, renames and binary detection.
+ */
+export function parseDiffFiles(diffLines: string[]): DiffFile[] {
+  const files: DiffFile[] = [];
+  let current: DiffFile | null = null;
+  let fileDiffStart = 0;
+
+  const finish = (end: number) => {
+    if (current && current.path) {
+      files.push({ ...current, diff: diffLines.slice(fileDiffStart, end).join('\n') });
+    }
+  };
+
+  for (let i = 0; i < diffLines.length; i++) {
+    const line = diffLines[i];
+    if (line.startsWith('diff --git')) {
+      finish(i);
+      fileDiffStart = i;
+
+      // "diff --git a/path b/path" or quoted "a/path with spaces" "b/path with spaces".
+      // The path is confirmed below from the +++/--- headers when they are present.
+      const match = line.match(/^diff --git (?:a\/|"?a\/)(.+) (?:b\/|"?b\/)(.+?)(?:"?)$/);
+      const guessedPath = match ? (match[2] || match[1]).replace(/^"|"$/g, '') : '';
+      current = {
+        path: guessedPath,
+        status: 'modified',
+        additions: 0,
+        deletions: 0,
+        diff: '',
+        isBinary: false,
+        isImage: isImagePath(guessedPath)
+      };
+      continue;
+    }
+
+    if (!current) continue;
+
+    if (line.startsWith('new file mode')) {
+      current.status = 'added';
+    } else if (line.startsWith('deleted file mode')) {
+      current.status = 'deleted';
+    } else if (line.startsWith('rename from ')) {
+      current.oldPath = line.substring(11).trim();
+      current.status = 'renamed';
+    } else if (line.startsWith('rename to ')) {
+      current.path = line.substring(9).trim().replace(/^"|"$/g, '');
+    } else if (line.startsWith('copy from ')) {
+      current.oldPath = line.substring(9).trim();
+    } else if (line.startsWith('+++ b/')) {
+      current.path = line.substring(6).trim().replace(/^"|"$/g, '');
+    } else if (line.startsWith('--- a/') && (!current.path || current.status === 'deleted')) {
+      current.path = line.substring(6).trim().replace(/^"|"$/g, '');
+    } else if (line.startsWith('Binary files ') || line.startsWith('GIT binary patch')) {
+      current.isBinary = true;
+    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+      current.additions++;
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      current.deletions++;
+    }
+
+    current.isImage = isImagePath(current.path);
+  }
+
+  finish(diffLines.length);
+  return files;
+}
+
+/** Builds the file list from --numstat output when the full diff is too large to return */
+function parseNumstatFiles(numstatLines: string[]): DiffFile[] {
+  const files: DiffFile[] = [];
+  for (const line of numstatLines) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    if (parts.length < 3) continue;
+    const additions = parts[0];
+    const deletions = parts[1];
+    const rawPath = parts.slice(2).join('\t');
+    let filePath = rawPath;
+    let oldPath: string | undefined;
+    // Renames show as "{old => new}" or "prefix/{old => new}"
+    const renameMatch = rawPath.match(/^(.*?)\{(.*?) => (.*?)\}(.*)$/);
+    if (renameMatch) {
+      oldPath = `${renameMatch[1]}${renameMatch[2]}${renameMatch[4]}`;
+      filePath = `${renameMatch[1]}${renameMatch[3]}${renameMatch[4]}`;
+    }
+    const isBinary = additions === '-' || deletions === '-';
+    files.push({
+      path: filePath,
+      oldPath,
+      status: oldPath ? 'renamed' : deletions !== '0' && additions === '0' ? 'deleted' : additions !== '0' && deletions === '0' ? 'added' : 'modified',
+      additions: isBinary ? 0 : parseInt(additions, 10) || 0,
+      deletions: isBinary ? 0 : parseInt(deletions, 10) || 0,
+      diff: '',
+      isBinary,
+      isImage: isImagePath(filePath),
+      truncated: true
+    });
+  }
+  return files;
+}
+
+function isTrackedFile(filePath: string): Promise<boolean> {
+  return runGitExecFile(['ls-files', '--error-unmatch', '--', filePath])
+    .then(() => true)
+    .catch(() => false);
+}
+
+export async function getCommitDiff(commitHash: string, options?: DiffGenerationOptions): Promise<{ success: boolean; files?: DiffFile[]; truncated?: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
 
-    // Use -m --first-parent to handle merge commits (showing changes relative to the branch being merged into)
-    // and standard commits uniformly.
-    const { stdout: fullDiff } = await runGitCommand(`show -m --first-parent ${commitHash}`);
+    // -m --first-parent handles merge commits uniformly (changes relative to the branch merged into);
+    // --format= drops the commit message, which the UI already has
+    const args = applyDiffOptions(['show', '--format=', '-m', '--first-parent', commitHash], options);
 
-    const diffLines = fullDiff.split('\n');
-    const files: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string }> = [];
-
-    let currentFile: { path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string } | null = null;
-    let fileDiffStart = 0;
-
-    for (let i = 0; i < diffLines.length; i++) {
-      const line = diffLines[i];
-      if (line.startsWith('diff --git')) {
-        if (currentFile) {
-          currentFile.diff = diffLines.slice(fileDiffStart, i).join('\n');
-          // Only push if we have a valid path (avoid empty parsing artifacts)
-          if (currentFile.path) {
-            files.push(currentFile);
-          }
-        }
-        fileDiffStart = i;
-        currentFile = null; // Reset
-
-        // Robust parsing: try to capture path from "diff --git a/... b/..."
-        // We use a regex that allows for spaces in paths by matching non-greedily if possible,
-        // or just capturing the whole line and relying on fallback.
-        // Standard format: diff --git a/path b/path
-        // Quoted: diff --git "a/path with spaces" "b/path with spaces"
-
-        // Strategy: Initialize with empty path. Wait for +++ or --- or extended header to confirm path.
-        // But we can try to guess from the diff line for renames/mode changes.
-        const match = line.match(/^diff --git (?:a\/|"?a\/)(.+) (?:b\/|"?b\/)(.+?)(?:"?)$/);
-        if (match) {
-          const path = match[2] || match[1];
-          currentFile = {
-            path: path.replace(/^"|"$/g, ''),
-            status: 'modified',
-            additions: 0,
-            deletions: 0,
-            diff: '',
-          };
-        } else {
-          // Fallback init
-          currentFile = {
-            path: '',
-            status: 'modified',
-            additions: 0,
-            deletions: 0,
-            diff: '',
-          };
-        }
-      }
-
-      if (currentFile) {
-        if (line.startsWith('new file mode')) {
-          currentFile.status = 'added';
-        } else if (line.startsWith('deleted file mode')) {
-          currentFile.status = 'deleted';
-        } else if (line.startsWith('+++ b/')) {
-          currentFile.path = line.substring(6).trim().replace(/^"|"$/g, '');
-        } else if (line.startsWith('--- a/') && (!currentFile.path || currentFile.status === 'deleted')) {
-          currentFile.path = line.substring(6).trim().replace(/^"|"$/g, '');
-        } else if (line.startsWith('+') && !line.startsWith('+++')) {
-          currentFile.additions++;
-        } else if (line.startsWith('-') && !line.startsWith('---')) {
-          currentFile.deletions++;
-        }
-      }
+    try {
+      const { stdout: fullDiff } = await runGitExecFile(args, { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER });
+      return { success: true, files: parseDiffFiles(fullDiff.split('\n')), truncated: false };
+    } catch (error: any) {
+      if (!isMaxBufferError(error)) throw error;
+      // Too large to return inline (lock files, vendored dumps...): list the files and let
+      // the UI load individual diffs on demand
+      // No diff options here: -U<n> after --numstat turns the patch output back on
+      const { stdout: numstat } = await runGitExecFile(
+        ['show', '--format=', '-m', '--first-parent', '--numstat', commitHash],
+        { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER }
+      );
+      return { success: true, files: parseNumstatFiles(numstat.split('\n')), truncated: true };
     }
-
-    // Push the last file!
-    if (currentFile) {
-      currentFile.diff = diffLines.slice(fileDiffStart).join('\n');
-      if (currentFile.path) {
-        files.push(currentFile);
-      }
-    }
-
-    return { success: true, files };
   } catch (error: any) {
     const parsed = parseGitError(error);
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
   }
 }
 
-export async function getFileDiff(filePath: string, staged: boolean): Promise<{ success: boolean; diff?: string; error?: string; errorType?: string }> {
+/** Diff of a single file in a commit, for files whose diff was omitted from the full commit diff */
+export async function getCommitFileDiff(commitHash: string, filePath: string, options?: DiffGenerationOptions): Promise<{ success: boolean; diff?: string; truncated?: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const args = applyDiffOptions(['show', '--format=', '-m', '--first-parent', commitHash, '--', filePath], options);
+    try {
+      const { stdout } = await runGitExecFile(args, { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER });
+      return { success: true, diff: stdout, truncated: false };
+    } catch (error: any) {
+      if (isMaxBufferError(error)) {
+        return { success: true, diff: '', truncated: true };
+      }
+      throw error;
+    }
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function getFileDiff(filePath: string, staged: boolean, options?: DiffGenerationOptions): Promise<{ success: boolean; diff?: string; truncated?: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
@@ -1849,66 +1965,372 @@ export async function getFileDiff(filePath: string, staged: boolean): Promise<{ 
     // Check if the file is untracked (new)
     // If it's untracked, 'git diff' normally shows nothing.
     // We want to show the whole file as an addition.
-
     let isUntracked = false;
     if (!staged) {
-      const statusResult = await getStatus();
-      if (statusResult.success) {
-        const fileStatus = statusResult.files?.find(f => f.path === filePath);
-        // In getStatus, we currently mark untracked as staged: false, status: 'added'
-        // But git status --porcelain shows them as ??
-        // Let's re-verify status logic if needed, but for now check if it's truly untracked.
-        const { stdout: checkUntracked } = await runGitCommand(`ls-files --others --exclude-standard ${filePath}`);
-        if (checkUntracked.trim() === filePath) {
-          isUntracked = true;
-        }
+      const { stdout: checkUntracked } = await runGitExecFile(['ls-files', '--others', '--exclude-standard', '--', filePath], { cwd: currentRepoPath });
+      if (checkUntracked.trim() === filePath) {
+        isUntracked = true;
       }
     }
 
     let args: string[];
     if (isUntracked) {
-      // For untracked files, we can use --no-index and diff against /dev/null
-      // or simply use a trick: git diff --no-index /dev/null filePath
-      // On Windows /dev/null might not work, so we use NUL
+      // Diff an untracked file against the null device so the whole file shows as an addition.
+      // On Windows /dev/null does not exist, so use NUL there.
       const nullDevice = process.platform === 'win32' ? 'NUL' : '/dev/null';
-      args = ['diff', '--no-index', nullDevice, filePath];
+      args = applyDiffOptions(['diff', '--no-index', nullDevice, filePath], options);
     } else {
       args = ['diff'];
       if (staged) {
         args.push('--cached');
       }
-      args.push('--');
-      args.push(filePath);
+      applyDiffOptions(args, options);
+      args.push('--', filePath);
     }
 
-    // Unlike other commands, `git diff` can exit with code 1 if there are changes.
-    // We need to handle this gracefully by catching the error and checking stdout.
+    // `git diff` exits with code 1 when there are changes, which runGitSpawn treats as an error.
+    // The diff text is then available on the error object.
+    let diff = '';
     try {
-      const { stdout } = await runGitSpawn(args, {
-        cwd: currentRepoPath!,
-        maxBuffer: 10 * 1024 * 1024, // 10MB
-      });
-      // No diff found, returns empty string.
-      return { success: true, diff: stdout };
+      const { stdout } = await runGitExecFile(args, { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER });
+      diff = stdout;
     } catch (error: any) {
-      // If there's a diff, git exits with 1, and runGitSpawn (via Promise rejection) throws.
-      // The diff is in error.stdout.
-      if (typeof error.stdout === 'string') {
-        let diff = error.stdout;
-        // If we used --no-index against /dev/null, the header might look weird.
-        // We might want to fix it up to look like a standard git diff.
-        if (isUntracked) {
-          diff = diff.replace(/^--- (?:.*)$/m, `--- /dev/null`);
-          diff = diff.replace(/^\+\+\+ (?:.*)$/m, `+++ b/${filePath}`);
-        }
-        return { success: true, diff };
+      if (isMaxBufferError(error)) {
+        return { success: true, diff: '', truncated: true };
       }
-      // A real error occurred
-      throw error;
+      if (typeof error.stdout !== 'string') throw error;
+      diff = error.stdout;
     }
+
+    // Give untracked files a standard a/b header so the viewer and the patch generator agree
+    if (isUntracked) {
+      diff = diff.replace(/^--- (?:.*)$/m, `--- /dev/null`);
+      diff = diff.replace(/^\+\+\+ (?:.*)$/m, `+++ b/${filePath}`);
+    }
+    return { success: true, diff };
   } catch (error: any) {
     const parsed = parseGitError(error);
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export const WORKING_TREE_REF = '__working_tree__';
+
+/**
+ * Compares two revisions (branches, tags, commits) or a revision against the working tree.
+ * With two revisions this uses the three-dot form (changes on target since it diverged from base).
+ */
+export async function compareRefs(baseRef: string, targetRef: string, options?: DiffGenerationOptions, filePath?: string): Promise<{ success: boolean; files?: DiffFile[]; truncated?: boolean; ahead?: number; behind?: number; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    if (!baseRef?.trim() || !targetRef?.trim()) {
+      return { success: false, error: 'Choose both revisions to compare' };
+    }
+
+    const againstWorkingTree = targetRef === WORKING_TREE_REF;
+    const args = ['diff'];
+    applyDiffOptions(args, options);
+    if (againstWorkingTree) {
+      args.push(baseRef.trim());
+    } else {
+      args.push(`${baseRef.trim()}...${targetRef.trim()}`);
+    }
+    // Restricting to one file lets the UI load a diff that was omitted from a too large result
+    if (filePath) {
+      args.push('--', filePath);
+    }
+
+    let stdout = '';
+    let truncated = false;
+    try {
+      stdout = (await runGitExecFile(args, { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER })).stdout;
+    } catch (error: any) {
+      // git diff exits with 1 when --exit-code is set; keep the output in that case too
+      if (isMaxBufferError(error)) {
+        truncated = true;
+        // Only --numstat: patch options such as -U<n> would turn the patch output back on
+        const numstatArgs = filePath ? ['diff', '--numstat', ...args.slice(1, args.indexOf('--')), '--', filePath] : ['diff', '--numstat', ...args.slice(1)];
+        stdout = (await runGitExecFile(numstatArgs, { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER })).stdout;
+      } else if (typeof error.stdout === 'string') {
+        stdout = error.stdout;
+      } else {
+        throw error;
+      }
+    }
+
+    const files = truncated ? parseNumstatFiles(stdout.split('\n')) : parseDiffFiles(stdout.split('\n'));
+
+    let ahead: number | undefined;
+    let behind: number | undefined;
+    if (!againstWorkingTree) {
+      const { stdout: counts } = await runGitExecFile(['rev-list', '--left-right', '--count', `${baseRef.trim()}...${targetRef.trim()}`], { cwd: currentRepoPath });
+      const [left, right] = counts.trim().split(/\s+/);
+      behind = parseInt(left, 10) || 0; // commits only reachable from base
+      ahead = parseInt(right, 10) || 0;  // commits only reachable from target
+    }
+
+    return { success: true, files, truncated, ahead, behind };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+/**
+ * Returns the content of a file at a revision as base64, for image and binary diffs.
+ * `ref` is a git revision ("HEAD", a hash, "HEAD^"), or one of:
+ *   - 'INDEX'      the staged version
+ *   - 'WORKTREE'   the file on disk
+ */
+export async function getBlob(filePath: string, ref: string): Promise<{ success: boolean; data?: string; size?: number; error?: string; errorType?: string }> {
+  const BLOB_MAX_BYTES = 25 * 1024 * 1024;
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    if (!filePath || !ref) {
+      return { success: false, error: 'File and revision are required' };
+    }
+
+    if (ref === 'WORKTREE') {
+      const fullPath = path.join(currentRepoPath, filePath);
+      if (!fs.existsSync(fullPath)) {
+        return { success: false, error: 'File does not exist in the working tree' };
+      }
+      const stat = fs.statSync(fullPath);
+      if (stat.size > BLOB_MAX_BYTES) {
+        return { success: false, error: 'File is too large to preview' };
+      }
+      return { success: true, data: fs.readFileSync(fullPath).toString('base64'), size: stat.size };
+    }
+
+    const spec = ref === 'INDEX' ? `:${filePath}` : `${ref}:${filePath}`;
+    const { stdout } = await execFileAsync('git', ['cat-file', 'blob', spec], {
+      cwd: currentRepoPath,
+      encoding: 'buffer',
+      maxBuffer: BLOB_MAX_BYTES,
+      env: { ...fixPath(), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+    });
+    const buffer = stdout as unknown as Buffer;
+    return { success: true, data: buffer.toString('base64'), size: buffer.length };
+  } catch (error: any) {
+    // cat-file fails for files that do not exist at that revision (added or deleted files)
+    const message = error?.stderr?.toString?.() || error.message || 'Unknown error';
+    if (/exists on disk, but not in|Not a valid object|does not exist|path .* does not exist/i.test(message)) {
+      return { success: false, error: 'File does not exist at this revision' };
+    }
+    return { success: false, error: message };
+  }
+}
+
+/** Appends an ignore rule for the file to `.gitignore` (shared) or `.git/info/exclude` (local only) */
+export async function ignoreFile(filePath: string, scope: 'gitignore' | 'exclude' = 'gitignore'): Promise<{ success: boolean; alreadyIgnored?: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const ignorePath = scope === 'gitignore'
+      ? path.join(currentRepoPath, '.gitignore')
+      : path.join(currentRepoPath, '.git', 'info', 'exclude');
+
+    // Root-relative patterns with a leading slash match exactly this path
+    const entry = `/${filePath.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+    let existing = '';
+    if (fs.existsSync(ignorePath)) {
+      existing = fs.readFileSync(ignorePath, 'utf8');
+      if (existing.split('\n').some(line => line.trim() === entry)) {
+        return { success: true, alreadyIgnored: true };
+      }
+    }
+    fs.mkdirSync(path.dirname(ignorePath), { recursive: true });
+    const separator = existing.length === 0 || existing.endsWith('\n') ? '' : '\n';
+    fs.appendFileSync(ignorePath, `${separator}${entry}\n`);
+    return { success: true, alreadyIgnored: false };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+}
+
+/** Shows the file in the system file manager (Finder, Explorer...) */
+export async function revealInFileManager(filePath: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    let target = path.join(currentRepoPath, filePath || '');
+    // Deleted (or not yet created) files: reveal the nearest existing parent folder instead
+    while (!fs.existsSync(target) && target !== currentRepoPath && target !== path.dirname(target)) {
+      target = path.dirname(target);
+    }
+    if (!fs.existsSync(target)) {
+      return { success: false, error: 'Path does not exist' };
+    }
+    if (fs.statSync(target).isDirectory()) {
+      const error = await shell.openPath(target);
+      return error ? { success: false, error } : { success: true };
+    }
+    shell.showItemInFolder(target);
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+}
+
+/** Moves/renames a file, using `git mv` for tracked files so the rename is staged */
+export async function moveFile(oldPath: string, newPath: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const from = oldPath.trim().replace(/\\/g, '/');
+    const to = newPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!from || !to) {
+      return { success: false, error: 'Both paths are required' };
+    }
+    if (to.split('/').some(part => part === '..') || path.isAbsolute(newPath.trim())) {
+      return { success: false, error: 'The new path must stay inside the repository' };
+    }
+    if (from === to) {
+      return { success: false, error: 'The new path is the same as the current path' };
+    }
+    const source = path.join(currentRepoPath, from);
+    const destination = path.join(currentRepoPath, to);
+    if (!fs.existsSync(source)) {
+      return { success: false, error: 'File does not exist' };
+    }
+    if (fs.existsSync(destination)) {
+      return { success: false, error: `A file already exists at ${to}` };
+    }
+
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    if (await isTrackedFile(from)) {
+      await runGitExecFile(['mv', '--', from, to], { cwd: currentRepoPath });
+    } else {
+      fs.renameSync(source, destination);
+    }
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export interface FileIndexFlags {
+  assumeUnchanged: boolean;
+  skipWorktree: boolean;
+}
+
+/** Reads the index flags for a tracked file (both hide local changes from `git status`) */
+export async function getFileFlags(filePath: string): Promise<{ success: boolean; assumeUnchanged?: boolean; skipWorktree?: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const { stdout } = await runGitExecFile(['ls-files', '-v', '--', filePath], { cwd: currentRepoPath });
+    // -v prints "H path" for a normal cached file, "S" for skip-worktree,
+    // and a lowercase tag ("h", "s", ...) when assume-unchanged is set
+    const tag = stdout.trim().charAt(0);
+    if (!tag) {
+      return { success: false, error: 'File is not tracked' };
+    }
+    return { success: true, assumeUnchanged: tag === tag.toLowerCase(), skipWorktree: tag.toLowerCase() === 's' };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+/**
+ * Lists tracked files whose local changes git is hiding from `git status`
+ * (assume-unchanged or skip-worktree), so the UI can offer to clear the flags.
+ */
+export async function listFlaggedFiles(): Promise<{ success: boolean; files?: Array<{ path: string; assumeUnchanged: boolean; skipWorktree: boolean }>; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const { stdout } = await runGitExecFile(['ls-files', '-v'], { cwd: currentRepoPath, maxBuffer: DIFF_MAX_BUFFER });
+    const files: Array<{ path: string; assumeUnchanged: boolean; skipWorktree: boolean }> = [];
+    for (const line of stdout.split('\n')) {
+      if (line.length < 3) continue;
+      const tag = line.charAt(0);
+      const assumeUnchanged = tag === tag.toLowerCase() && tag !== '?';
+      const skipWorktree = tag.toLowerCase() === 's';
+      if (!assumeUnchanged && !skipWorktree) continue;
+      files.push({ path: line.substring(2), assumeUnchanged, skipWorktree });
+    }
+    return { success: true, files };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function setFileFlag(filePath: string, flag: 'assume-unchanged' | 'skip-worktree', enabled: boolean): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const option = `${enabled ? '--' : '--no-'}${flag === 'assume-unchanged' ? 'assume-unchanged' : 'skip-worktree'}`;
+    await runGitExecFile(['update-index', option, '--', filePath], { cwd: currentRepoPath });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export interface DiffToolTarget {
+  path: string;
+  /** Compare the staged version with HEAD instead of the working tree */
+  staged?: boolean;
+  /** Compare two revisions (e.g. "abc123^" and "abc123") instead of the working tree */
+  baseRef?: string;
+  targetRef?: string;
+}
+
+const NO_DIFF_TOOL_MESSAGE = 'Could not open the diff tool. Configure one with "git config diff.tool <tool>" (e.g. opendiff, vimdiff, meld).';
+
+/** Opens the file's diff in the user's configured git diff tool (diff.tool / diff.guitool) */
+export async function openDiffTool(target: DiffToolTarget): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    // Run difftool only when a tool is configured: otherwise git falls back to a terminal
+    // editor that waits for input the app cannot provide
+    const configuredTool = await runGitExecFile(['config', '--get-regexp', '^(diff\\.guitool|diff\\.tool)$'], { cwd: currentRepoPath })
+      .then(result => result.stdout.trim().length > 0)
+      .catch(() => false);
+    if (!configuredTool) {
+      return { success: false, error: NO_DIFF_TOOL_MESSAGE };
+    }
+    const args = ['difftool', '--no-prompt'];
+    if (target.staged && !target.baseRef) {
+      args.push('--cached');
+    }
+    if (target.baseRef && target.targetRef) {
+      args.push(target.baseRef, target.targetRef);
+    } else if (target.baseRef) {
+      args.push(target.baseRef);
+    }
+    args.push('--', target.path);
+    const { stderr } = await runGitExecFile(args, { cwd: currentRepoPath, env: getAuthEnv() });
+    // Without a configured tool git prints a notice and falls through to a default (often a
+    // terminal editor), reporting success anyway
+    if (/diff\.tool' is not configured|No such tool|unknown tool/i.test(stderr)) {
+      return { success: false, error: NO_DIFF_TOOL_MESSAGE };
+    }
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    const message = parsed.message || 'Unknown error';
+    if (/external diff driver|diff tool|not found|unknown tool/i.test(message)) {
+      return { success: false, error: `${NO_DIFF_TOOL_MESSAGE} Git said: ${message}` };
+    }
+    return { success: false, error: message, errorType: parsed.type };
   }
 }
 
@@ -4053,68 +4475,7 @@ export async function getBranchDiffFiles(branchName: string): Promise<{ success:
       return { success: true, baseBranch, files: [] };
     }
 
-    const diffLines = diffText.split('\n');
-    const files: Array<{ path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string }> = [];
-
-    let currentFile: { path: string; status: 'modified' | 'added' | 'deleted'; additions: number; deletions: number; diff: string } | null = null;
-    let fileDiffStart = 0;
-
-    for (let i = 0; i < diffLines.length; i++) {
-      const line = diffLines[i];
-      if (line.startsWith('diff --git')) {
-        if (currentFile) {
-          currentFile.diff = diffLines.slice(fileDiffStart, i).join('\n');
-          if (currentFile.path) {
-            files.push(currentFile);
-          }
-        }
-        fileDiffStart = i;
-        currentFile = null;
-
-        const match = line.match(/^diff --git (?:a\/|"?a\/)(.+) (?:b\/|"?b\/)(.+?)(?:"?)$/);
-        if (match) {
-          const path = match[2] || match[1];
-          currentFile = {
-            path: path.replace(/^"|"$/g, ''),
-            status: 'modified',
-            additions: 0,
-            deletions: 0,
-            diff: '',
-          };
-        } else {
-          currentFile = {
-            path: '',
-            status: 'modified',
-            additions: 0,
-            deletions: 0,
-            diff: '',
-          };
-        }
-      }
-
-      if (currentFile) {
-        if (line.startsWith('new file mode')) {
-          currentFile.status = 'added';
-        } else if (line.startsWith('deleted file mode')) {
-          currentFile.status = 'deleted';
-        } else if (line.startsWith('+++ b/')) {
-          currentFile.path = line.substring(6).trim().replace(/^"|"$/g, '');
-        } else if (line.startsWith('--- a/') && (!currentFile.path || currentFile.status === 'deleted')) {
-          currentFile.path = line.substring(6).trim().replace(/^"|"$/g, '');
-        } else if (line.startsWith('+') && !line.startsWith('+++')) {
-          currentFile.additions++;
-        } else if (line.startsWith('-') && !line.startsWith('---')) {
-          currentFile.deletions++;
-        }
-      }
-    }
-
-    if (currentFile) {
-      currentFile.diff = diffLines.slice(fileDiffStart).join('\n');
-      if (currentFile.path) {
-        files.push(currentFile);
-      }
-    }
+    const files = parseDiffFiles(diffText.split('\n'));
 
     return { success: true, baseBranch, files };
   } catch (error: any) {

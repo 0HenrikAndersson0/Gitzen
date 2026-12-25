@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:ui": "node scripts/ui-responsive-test.mjs",
     "test:ui:p0": "node scripts/p0-smoke-test.mjs",
+    "test:ui:p1": "node scripts/p1-smoke-test.mjs",
     "release": "node scripts/release.mjs",
     "postinstall": "electron-rebuild"
   },

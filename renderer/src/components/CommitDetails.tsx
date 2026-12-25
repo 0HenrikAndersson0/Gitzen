@@ -1,17 +1,16 @@
-import { X, FileText, FilePlus, FileX, Copy, Check, History } from 'lucide-react';
+import { X, FileText, FilePlus, FileX, Copy, Check, ExternalLink, FileClock } from 'lucide-react';
 import React, { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { parseDiff, FileChangeDiff } from '../lib/diffUtils';
+import { useDiffPreferences, toGenerationOptions, isImagePath } from '../lib/diffPreferences';
+import { useDiffView } from '../hooks/useDiffView';
 import { DiffViewer } from './DiffViewer/DiffViewer';
+import { DiffToolbar } from './DiffViewer/DiffToolbar';
+import { FileContentDiff } from './DiffViewer/FileContentDiff';
+import { TruncatedDiffNotice } from './DiffViewer/TruncatedDiffNotice';
 import { BlameViewer } from './BlameViewer';
 
-interface FileChange {
-  path: string;
-  status: 'modified' | 'added' | 'deleted';
-  additions: number;
-  deletions: number;
-  diff?: FileChangeDiff;
-}
+type CommitFile = DiffFile & { diff: string; parsed?: FileChangeDiff };
 
 interface CommitDetailsProps {
   commit: {
@@ -25,22 +24,43 @@ interface CommitDetailsProps {
   onClose: () => void;
 }
 
+/** A commit diff that was too large to return inline, fetched separately per file */
+type LoadedDiff =
+  | { state: 'loading' }
+  | { state: 'ready'; parsed: FileChangeDiff }
+  | { state: 'truncated' }
+  | { state: 'failed'; error: string };
+
+const STATUS_LABEL: Record<DiffFileStatus, string> = {
+  added: 'added',
+  deleted: 'deleted',
+  modified: 'modified',
+  renamed: 'renamed',
+};
+
 export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
-  const [files, setFiles] = useState<FileChange[]>([]);
-  const [selectedFile, setSelectedFile] = useState<FileChange | null>(null);
+  const [files, setFiles] = useState<CommitFile[]>([]);
+  const [selectedFile, setSelectedFile] = useState<CommitFile | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<'split' | 'unified'>('unified');
+  const [commitTruncated, setCommitTruncated] = useState(false);
+  // Diffs of files that were not included in the commit diff, keyed by path
+  const [loadedDiffs, setLoadedDiffs] = useState<Record<string, LoadedDiff>>({});
   const [sidebarWidth, setSidebarWidth] = useState(300);
-  const [showBlame, setShowBlame] = useState(false);
   const [showFullMessage, setShowFullMessage] = useState(false);
+  const [preferences, updatePreferences] = useDiffPreferences();
+  const diffView = useDiffView();
+  const { viewMode, selectViewMode, showBlame, setShowBlame, toggleBlame, changeCount, setChangeCount, viewerRef, nextChange, previousChange } = diffView;
   const commitSubject = commit.message.split(/\r?\n/, 1)[0];
   const canExpandMessage = commit.message.length > 120 || commit.message !== commitSubject;
+
+  const generationOptions = toGenerationOptions(preferences);
+  const optionsKey = `${generationOptions.ignoreWhitespace}-${generationOptions.contextLines}`;
 
   // Reset blame view when switching files
   useEffect(() => {
     setShowBlame(false);
-  }, [selectedFile]);
+  }, [selectedFile, setShowBlame]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -53,18 +73,22 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
   }, [onClose]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadDiff = async () => {
       setLoading(true);
+      setLoadedDiffs({});
       try {
-        const result = await (window as any).electronAPI.getCommitDiff(commit.hash);
+        const result = await window.electronAPI.getCommitDiff(commit.hash, {
+          ignoreWhitespace: generationOptions.ignoreWhitespace,
+          contextLines: generationOptions.contextLines,
+        });
+        if (cancelled) return;
         if (result.success && result.files) {
-          const parsedFiles = result.files.map((file: any) => {
-            const diff = file.diff ? parseDiff(file.diff) : undefined;
-            return {
-              ...file,
-              diff,
-            };
-          });
+          setCommitTruncated(!!result.truncated);
+          const parsedFiles: CommitFile[] = result.files.map((file) => ({
+            ...file,
+            parsed: file.diff && !file.isBinary ? parseDiff(file.diff) : undefined,
+          }));
           setFiles(parsedFiles);
           if (parsedFiles.length > 0) {
             setSelectedFile(parsedFiles[0]);
@@ -76,12 +100,50 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
         console.error('Failed to load diff:', error);
         toast.error('Failed to load commit diff');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     loadDiff();
-  }, [commit.hash]);
+    return () => { cancelled = true; };
+    // Re-fetch when the whitespace / context options change; they alter the diff git produces
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commit.hash, optionsKey]);
+
+  const loadTruncatedFileDiff = async (file: CommitFile) => {
+    setLoadedDiffs(prev => ({ ...prev, [file.path]: { state: 'loading' } }));
+    try {
+      const result = await window.electronAPI.getCommitFileDiff(commit.hash, file.path, {
+        ignoreWhitespace: generationOptions.ignoreWhitespace,
+        contextLines: generationOptions.contextLines,
+      });
+      if (!result.success) {
+        setLoadedDiffs(prev => ({ ...prev, [file.path]: { state: 'failed', error: result.error || 'Failed to load diff' } }));
+        return;
+      }
+      if (result.truncated) {
+        setLoadedDiffs(prev => ({ ...prev, [file.path]: { state: 'truncated' } }));
+        return;
+      }
+      setLoadedDiffs(prev => ({ ...prev, [file.path]: { state: 'ready', parsed: parseDiff(result.diff || '') } }));
+    } catch (error: any) {
+      setLoadedDiffs(prev => ({ ...prev, [file.path]: { state: 'failed', error: error?.message || 'Failed to load diff' } }));
+    }
+  };
+
+  // Load the diff of a selected file on demand when the commit diff omitted it
+  useEffect(() => {
+    if (selectedFile?.truncated && !loadedDiffs[selectedFile.path]) {
+      loadTruncatedFileDiff(selectedFile);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFile?.path, optionsKey]);
+
+  const loadBlob = async (filePath: string, ref: string) => {
+    const result = await window.electronAPI.getBlob(filePath, ref);
+    if (!result.success || !result.data) return null;
+    return { data: result.data, size: result.size ?? 0 };
+  };
 
   const handleCopyHash = () => {
     navigator.clipboard.writeText(commit.hash);
@@ -112,23 +174,32 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
     document.body.style.cursor = 'col-resize';
   };
 
-  const getFileIcon = (status: FileChange['status']) => {
+  const handleOpenDiffTool = async (file: CommitFile) => {
+    const result = await window.electronAPI.openDiffTool({ path: file.path, baseRef: `${commit.hash}^`, targetRef: commit.hash });
+    if (!result.success) toast.error(result.error || 'Failed to open the diff tool');
+  };
+
+  const getFileIcon = (status: DiffFileStatus) => {
     switch (status) {
       case 'added':
         return <FilePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />;
       case 'deleted':
         return <FileX className="h-4 w-4 text-red-600 dark:text-red-400" />;
+      case 'renamed':
+        return <FileClock className="h-4 w-4 text-sky-600 dark:text-sky-400" />;
       default:
         return <FileText className="h-4 w-4 text-foreground dark:text-foreground" />;
     }
   };
 
-  const getStatusColor = (status: FileChange['status']) => {
+  const getStatusColor = (status: DiffFileStatus) => {
     switch (status) {
       case 'added':
         return 'text-emerald-600 dark:text-emerald-400';
       case 'deleted':
         return 'text-red-600 dark:text-red-400';
+      case 'renamed':
+        return 'text-sky-600 dark:text-sky-400';
       default:
         return 'text-foreground dark:text-foreground';
     }
@@ -144,6 +215,60 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
       </div>
     );
   }
+
+  const renderFileDiff = (file: CommitFile) => {
+    const loaded = loadedDiffs[file.path];
+
+    if (file.isBinary) {
+      return (
+        <FileContentDiff
+          path={file.path}
+          status={file.status}
+          isImage={file.isImage || isImagePath(file.path)}
+          loadOld={() => loadBlob(file.oldPath || file.path, `${commit.hash}^`)}
+          loadNew={() => loadBlob(file.path, commit.hash)}
+        />
+      );
+    }
+
+    if (!file.parsed) {
+      if (!loaded || loaded.state === 'loading') {
+        return <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">Loading diff...</div>;
+      }
+      if (loaded.state === 'failed') {
+        return <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-sm text-red-400">
+          {loaded.error}
+          <button className="rounded-md border border-border px-3 py-1 text-xs text-foreground hover:bg-accent" onClick={() => loadTruncatedFileDiff(file)}>Try again</button>
+        </div>;
+      }
+      if (loaded.state === 'truncated') {
+        return <TruncatedDiffNotice file={file} onOpenDiffTool={() => handleOpenDiffTool(file)} />;
+      }
+      return (
+        <DiffViewer
+          ref={viewerRef}
+          hunks={loaded.parsed.hunks}
+          viewMode={viewMode}
+          readOnly={true}
+          wrapLines={preferences.wrapLines}
+          fontSize={preferences.fontSize}
+          onChangesCount={setChangeCount}
+        />
+      );
+    }
+
+    return (
+      <DiffViewer
+        ref={viewerRef}
+        hunks={file.parsed.hunks}
+        viewMode={viewMode}
+        readOnly={true}
+        wrapLines={preferences.wrapLines}
+        fontSize={preferences.fontSize}
+        onChangesCount={setChangeCount}
+      />
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-2 sm:p-6 lg:p-8 animate-in fade-in duration-200">
@@ -184,6 +309,11 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
               </button>
               <span>{commit.timestamp.toLocaleString()}</span>
             </div>
+            {commitTruncated && (
+              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                This commit is too large to show inline. Diffs are loaded per file when you select it.
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -232,13 +362,21 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
                     <div className={`truncate text-sm font-medium ${getStatusColor(file.status)}`}>
                       {file.path.split('/').pop()}
                     </div>
-                    <div className="truncate text-[11px] text-muted-foreground/70 mt-0.5">{file.path}</div>
+                    <div className="truncate text-[11px] text-muted-foreground/70 mt-0.5" title={file.status === 'renamed' && file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
+                      {file.status === 'renamed' && file.oldPath ? `${file.oldPath.split('/').pop()} → ${file.path.split('/').pop()}` : file.path}
+                    </div>
                     <div className="mt-1.5 flex gap-3 text-[11px] font-mono">
-                      {file.additions > 0 && (
-                        <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>
-                      )}
-                      {file.deletions > 0 && (
-                        <span className="text-red-600 dark:text-red-400">-{file.deletions}</span>
+                      {file.isBinary ? (
+                        <span className="text-muted-foreground">{STATUS_LABEL[file.status]} · binary</span>
+                      ) : (
+                        <>
+                          {file.additions > 0 && (
+                            <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>
+                          )}
+                          {file.deletions > 0 && (
+                            <span className="text-red-600 dark:text-red-400">-{file.deletions}</span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -259,52 +397,38 @@ export function CommitDetails({ commit, onClose }: CommitDetailsProps) {
           <div className="flex min-h-[180px] min-w-0 flex-1 flex-col bg-background md:min-h-0">
             {selectedFile ? (
               <>
-                <div className="z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-card/50 px-3 py-2 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {getFileIcon(selectedFile.status)}
-                    <span className="truncate font-mono text-sm font-medium text-foreground" title={selectedFile.path}>{selectedFile.path}</span>
-                  </div>
-                  <div className="flex flex-none self-start rounded-md border border-border bg-secondary p-0.5 shadow-sm sm:self-auto">
-                    <button
-                      onClick={() => { setViewMode('split'); setShowBlame(false); }}
-                      className={`whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'split'
-                          ? 'bg-background shadow-sm text-foreground'
-                          : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                      Side-by-Side
-                    </button>
-                    <button
-                      onClick={() => { setViewMode('unified'); setShowBlame(false); }}
-                      className={`whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${!showBlame && viewMode === 'unified'
-                          ? 'bg-background shadow-sm text-foreground'
-                          : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                      Unified
-                    </button>
-                    <button
-                      onClick={() => setShowBlame(true)}
-                      className={`flex items-center gap-1 whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-all ${showBlame
-                          ? 'bg-background shadow-sm text-foreground'
-                          : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                      <History className="h-3 w-3" />
-                      Blame
-                    </button>
-                  </div>
+                <DiffToolbar
+                  viewMode={viewMode}
+                  onViewModeChange={selectViewMode}
+                  showBlame={showBlame}
+                  onToggleBlame={toggleBlame}
+                  preferences={preferences}
+                  onPreferenceChange={updatePreferences}
+                  changeCount={changeCount}
+                  onNextChange={nextChange}
+                  onPreviousChange={previousChange}
+                >
+                  <button
+                    className="flex items-center gap-2 rounded-md border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50 whitespace-nowrap"
+                    onClick={() => handleOpenDiffTool(selectedFile)}
+                    title="Open this diff in your configured git diff tool (diff.tool)"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Diff tool
+                  </button>
+                </DiffToolbar>
+                <div className="flex shrink-0 items-center gap-2.5 border-b border-border bg-card/50 px-3 py-2 sm:px-5" title={selectedFile.path}>
+                  {getFileIcon(selectedFile.status)}
+                  <span className="min-w-0 truncate font-mono text-sm font-medium text-foreground">
+                    {selectedFile.status === 'renamed' && selectedFile.oldPath ? `${selectedFile.oldPath} → ${selectedFile.path}` : selectedFile.path}
+                  </span>
                 </div>
 
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
                   {showBlame ? (
                     <BlameViewer filePath={selectedFile.path} commitHash={commit.hash} />
                   ) : (
-                    <DiffViewer
-                      hunks={selectedFile.diff?.hunks || []}
-                      viewMode={viewMode}
-                      readOnly={true}
-                    />
+                    renderFileDiff(selectedFile)
                   )}
                 </div>
               </>
