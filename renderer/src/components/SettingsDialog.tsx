@@ -22,6 +22,7 @@ interface SettingsDialogProps {
 export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
   const [mergeToolPath, setMergeToolPath] = useState('');
   const [maxCommits, setMaxCommits] = useState(30);
+  const [pullStrategy, setPullStrategy] = useState<PullStrategy>('merge');
   const [gitName, setGitName] = useState('');
   const [gitEmail, setGitEmail] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
@@ -102,7 +103,8 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
         aiProviderResult,
         ollamaHostResult,
         ollamaModelResult,
-        opencodeModelResult
+        opencodeModelResult,
+        pullStrategyResult
       ] = await Promise.all([
         window.electronAPI.getMergeToolPath(),
         window.electronAPI.getMaxCommits(),
@@ -112,12 +114,16 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
         window.electronAPI.getOllamaHost(),
         window.electronAPI.getOllamaModel(),
         window.electronAPI.getOpenCodeModel(),
+        window.electronAPI.getPullStrategy(),
       ]);
       if (mergeToolResult.success) {
         setMergeToolPath(mergeToolResult.mergeToolPath || '');
       }
       if (maxCommitsResult.success) {
         setMaxCommits(maxCommitsResult.maxCommits || 30);
+      }
+      if (pullStrategyResult.success && pullStrategyResult.strategy) {
+        setPullStrategy(pullStrategyResult.strategy);
       }
       if (gitUserResult.success) {
         setGitName(gitUserResult.name || '');
@@ -174,7 +180,8 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
         aiProviderResult,
         ollamaHostResult,
         ollamaModelResult,
-        opencodeModelResult
+        opencodeModelResult,
+        pullStrategyResult
       ] = await Promise.all([
         window.electronAPI.setMergeToolPath(mergeToolPath),
         window.electronAPI.setMaxCommits(maxCommits),
@@ -184,11 +191,13 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
         window.electronAPI.setOllamaHost(ollamaHost),
         window.electronAPI.setOllamaModel(ollamaModel),
         window.electronAPI.setOpenCodeModel(opencodeModel),
+        window.electronAPI.setPullStrategy(pullStrategy),
       ]);
 
       const errors: string[] = [];
       if (!mergeToolResult.success) errors.push(`Merge Tool: ${mergeToolResult.error}`);
       if (!maxCommitsResult.success) errors.push(`Max Commits: ${maxCommitsResult.error}`);
+      if (!pullStrategyResult.success) errors.push(`Pull Strategy: ${pullStrategyResult.error}`);
       if (!gitUserResult.success) errors.push(`Git User: ${gitUserResult.error}`);
       if (!remoteResult.success) errors.push(`Remote URL: ${(remoteResult as any).error}`);
       if (!aiProviderResult.success) errors.push(`AI Provider: ${aiProviderResult.error}`);
@@ -346,6 +355,24 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             />
             <p className="text-xs text-muted-foreground">
               Maximum number of commits to display in the commit graph. Higher values may impact performance. (10-200)
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="pullStrategy">Pull Strategy</Label>
+            <select
+              id="pullStrategy"
+              value={pullStrategy}
+              onChange={(e) => setPullStrategy(e.target.value as PullStrategy)}
+              className="flex h-9 w-full rounded-md border border-border bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={loading}
+            >
+              <option value="merge">Merge (git pull --no-rebase)</option>
+              <option value="rebase">Rebase (git pull --rebase)</option>
+              <option value="ff-only">Fast-forward only (fail when branches diverged)</option>
+            </select>
+            <p className="text-xs text-muted-foreground">
+              How the Pull button integrates remote changes into the current branch.
             </p>
           </div>
 

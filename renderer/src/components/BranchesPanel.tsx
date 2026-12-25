@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, memo, useMemo } from 'react';
-import { GitBranch, GitMerge, Trash2, Plus, CheckCircle2, ArrowUp, ArrowDown, ChevronDown, ChevronRight, Search, Sparkles } from 'lucide-react';
+import { GitBranch, GitMerge, Trash2, Plus, CheckCircle2, ArrowUp, ArrowDown, ChevronDown, ChevronRight, Search, Sparkles, Link2, Link2Off } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { StashList } from './StashList';
 import { WorktreesPanel } from './WorktreesPanel';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { RebaseModal } from './RebaseModal';
+import { MergeDialog } from './MergeDialog';
 import { BranchReviewModal } from './BranchReviewModal';
 
 export interface Branch {
@@ -26,12 +28,16 @@ interface BranchesPanelProps {
   worktrees: Worktree[];
   loading?: boolean;
   onCheckout?: (branch: string) => void;
-  onCreateBranch?: (name: string) => void;
+  onCreateBranch?: (name: string, options?: CreateBranchOptions) => void;
   onDeleteBranch?: (branch: string) => void;
   onDeleteRemoteBranch?: (branch: string) => void;
-  onMergeBranch?: (branch: string) => void;
+  onMergeBranch?: (branch: string, options?: MergeOptions) => void;
+  onSetUpstream?: (branch: string, upstream: string) => void;
+  onUnsetUpstream?: (branch: string) => void;
   onSetLoading?: (loading: boolean, message?: string) => void;
-  onApplyStash: (name: string) => void;
+  onApplyStash: (name: string, options?: { index?: boolean }) => void;
+  onPopStash?: (name: string) => void;
+  onStashBranch?: (branchName: string, name: string) => void;
   onDeleteStash: (name: string) => void;
   onRefresh?: () => void;
   isCreateDialogOpen?: boolean;
@@ -105,8 +111,12 @@ export const BranchesPanel = memo(function BranchesPanel({
   onDeleteBranch,
   onDeleteRemoteBranch,
   onMergeBranch,
+  onSetUpstream,
+  onUnsetUpstream,
   onSetLoading,
   onApplyStash,
+  onPopStash,
+  onStashBranch,
   onDeleteStash,
   onRefresh,
   isCreateDialogOpen,
@@ -122,6 +132,10 @@ export const BranchesPanel = memo(function BranchesPanel({
 }: BranchesPanelProps) {
   const [internalShowCreateDialog, setInternalShowCreateDialog] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
+  // Where to base a new branch on: '' means the current HEAD
+  const [newBranchStartPoint, setNewBranchStartPoint] = useState('');
+  const [mergeDialogBranch, setMergeDialogBranch] = useState<string | null>(null);
+  const [upstreamDialog, setUpstreamDialog] = useState<{ isOpen: boolean; branch: string; upstream: string }>({ isOpen: false, branch: '', upstream: '' });
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; branch: string; upstream?: string; isRemote: boolean; isCurrent: boolean } | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<{ type: 'branch' | 'remoteBranch'; name: string } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{ isOpen: boolean; oldName: string; newName: string }>({ isOpen: false, oldName: '', newName: '' });
@@ -183,6 +197,7 @@ export const BranchesPanel = memo(function BranchesPanel({
 
   const handleCreateBranchClick = () => {
     setNewBranchName('');
+    setNewBranchStartPoint('');
     openDialog();
   };
 
@@ -198,9 +213,12 @@ export const BranchesPanel = memo(function BranchesPanel({
       return;
     }
 
-    onCreateBranch?.(name);
+    onCreateBranch?.(name, newBranchStartPoint.trim()
+      ? { startPoint: newBranchStartPoint.trim() }
+      : undefined);
     closeDialog();
     setNewBranchName('');
+    setNewBranchStartPoint('');
   };
 
   const handleDeleteBranch = async (branchName: string) => {
@@ -273,7 +291,7 @@ export const BranchesPanel = memo(function BranchesPanel({
     });
   };
 
-  const handleMenuAction = async (action: 'merge' | 'rebase' | 'interactive-rebase' | 'fetch' | 'pull' | 'rename' | 'review-changes') => {
+  const handleMenuAction = async (action: 'merge' | 'rebase' | 'interactive-rebase' | 'fetch' | 'pull' | 'rename' | 'review-changes' | 'set-upstream' | 'unset-upstream') => {
     if (!contextMenu) return;
 
     const branch = contextMenu.branch;
@@ -288,7 +306,13 @@ export const BranchesPanel = memo(function BranchesPanel({
         setRenameDialog({ isOpen: true, oldName: branch, newName: branch });
         break;
       case 'merge':
-        onMergeBranch?.(branch);
+        setMergeDialogBranch(branch);
+        break;
+      case 'set-upstream':
+        setUpstreamDialog({ isOpen: true, branch, upstream: upstream || `origin/${branch}` });
+        break;
+      case 'unset-upstream':
+        onUnsetUpstream?.(branch);
         break;
       case 'rebase':
         onSetLoading?.(true, `Rebasing onto ${branch}...`);
@@ -411,6 +435,17 @@ export const BranchesPanel = memo(function BranchesPanel({
       onSetLoading?.(false);
       setRenameDialog({ isOpen: false, oldName: '', newName: '' });
     }
+  };
+
+  const submitUpstream = async () => {
+    const { branch, upstream } = upstreamDialog;
+    const finalUpstream = upstream.trim();
+    setUpstreamDialog({ isOpen: false, branch: '', upstream: '' });
+    if (!finalUpstream) {
+      toast.error('Upstream branch cannot be empty');
+      return;
+    }
+    onSetUpstream?.(branch, finalUpstream);
   };
 
   const handleStartInteractiveRebase = async (targetBranch: string, todoLines: string[]) => {
@@ -792,6 +827,8 @@ export const BranchesPanel = memo(function BranchesPanel({
         <StashList
           stashes={stashes}
           onApplyStash={onApplyStash}
+          onPopStash={onPopStash}
+          onStashBranch={onStashBranch}
           onDeleteStash={onDeleteStash}
         />
       </div>
@@ -851,6 +888,32 @@ export const BranchesPanel = memo(function BranchesPanel({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            <div>
+              <label htmlFor="branch-start-point" className="text-xs text-muted-foreground">Create from</label>
+              <Select value={newBranchStartPoint || '__head__'} onValueChange={(value) => setNewBranchStartPoint(value === '__head__' ? '' : value)}>
+                <SelectTrigger id="branch-start-point" className="mt-1 bg-secondary border-border text-foreground">
+                  <SelectValue placeholder="Current HEAD" />
+                </SelectTrigger>
+                <SelectContent className="bg-card border-border max-h-64">
+                  <SelectItem value="__head__">Current HEAD</SelectItem>
+                  {localBranches
+                    .filter(b => !b.isCurrent)
+                    .map(b => (
+                      <SelectItem key={`local-${b.name}`} value={b.name}>
+                        <span className="font-mono text-xs">{b.name}</span>
+                      </SelectItem>
+                    ))}
+                  {remoteBranches.map(b => (
+                    <SelectItem key={`remote-${b.name}`} value={b.name}>
+                      <span className="font-mono text-xs">{b.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The new branch starts from this branch instead of the current commit.
+              </p>
+            </div>
             <Input
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
@@ -931,6 +994,62 @@ export const BranchesPanel = memo(function BranchesPanel({
         </DialogContent>
       </Dialog>
 
+      {mergeDialogBranch && (
+        <MergeDialog
+          open={!!mergeDialogBranch}
+          onOpenChange={(open) => !open && setMergeDialogBranch(null)}
+          sourceBranch={mergeDialogBranch}
+          targetBranch={currentBranch}
+          onConfirm={(options) => onMergeBranch?.(mergeDialogBranch, options)}
+        />
+      )}
+
+      <Dialog open={upstreamDialog.isOpen} onOpenChange={(open) => {
+        if (!open) setUpstreamDialog({ isOpen: false, branch: '', upstream: '' });
+      }}>
+        <DialogContent className="bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="text-foreground">Set Upstream Branch</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Choose the remote branch that <span className="font-mono font-semibold text-foreground">{upstreamDialog.branch}</span> should track.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Input
+              value={upstreamDialog.upstream}
+              onChange={(e) => setUpstreamDialog({ ...upstreamDialog, upstream: e.target.value })}
+              placeholder="origin/branch-name"
+              className="bg-secondary border-border text-foreground font-mono"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  submitUpstream();
+                }
+              }}
+              autoFocus
+            />
+            <p className="text-xs text-muted-foreground">
+              Pull and push then default to this branch. Fetch first if the remote branch is not listed.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setUpstreamDialog({ isOpen: false, branch: '', upstream: '' })}
+                className="bg-secondary border-border text-foreground hover:bg-muted"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={submitUpstream}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                disabled={!upstreamDialog.upstream.trim()}
+              >
+                Set Upstream
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Context Menu */}
       {contextMenu && (
         <div
@@ -964,12 +1083,28 @@ export const BranchesPanel = memo(function BranchesPanel({
           )}
 
           {!contextMenu.isRemote && (
-            <div
-              className={`px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors ${contextMenu.isRemote ? 'border-t border-border' : ''}`}
-              onClick={() => handleMenuAction('rename')}
-            >
-              Rename branch
-            </div>
+            <>
+              <div
+                className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors"
+                onClick={() => handleMenuAction('rename')}
+              >
+                Rename branch
+              </div>
+              <div
+                className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2"
+                onClick={() => handleMenuAction('set-upstream')}
+              >
+                <Link2 className="size-3.5 text-muted-foreground" /> Set upstream...
+              </div>
+              {contextMenu.upstream && (
+                <div
+                  className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2"
+                  onClick={() => handleMenuAction('unset-upstream')}
+                >
+                  <Link2Off className="size-3.5 text-muted-foreground" /> Stop tracking {contextMenu.upstream}
+                </div>
+              )}
+            </>
           )}
 
           {!contextMenu.isCurrent && (
@@ -978,7 +1113,7 @@ export const BranchesPanel = memo(function BranchesPanel({
                 className={`px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors ${!contextMenu.isRemote ? 'border-t border-border' : ''}`}
                 onClick={() => handleMenuAction('merge')}
               >
-                Merge to current
+                Merge into current branch...
               </div>
               <div
                 className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors"

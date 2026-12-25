@@ -52,6 +52,8 @@ export function useGitState({
   const [repoName, setRepoName] = useState<string | null>(null);
   const [repoPath, setRepoPath] = useState<string | null>(null);
   const [currentBranch, setCurrentBranch] = useState('main');
+  // Short hash of the commit HEAD points at while in detached HEAD state (null when on a branch)
+  const [detachedCommit, setDetachedCommit] = useState<string | null>(null);
   const [branchStatus, setBranchStatus] = useState<BranchStatus | undefined>(undefined);
   const [files, setFiles] = useState<FileChange[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
@@ -202,8 +204,13 @@ export function useGitState({
     try {
       const result = await window.electronAPI.gitGetCurrentBranch();
       if (!pathOverride && targetPath !== repoPathRef.current) return;
-      if (result.success && result.branch && result.branch.trim()) {
+      if (result.detached) {
+        // Detached HEAD: no branch name to show, remember the commit instead
+        setCurrentBranch('');
+        setDetachedCommit(result.commit || null);
+      } else if (result.success && result.branch && result.branch.trim()) {
         const newBranch = result.branch.trim();
+        setDetachedCommit(null);
         setCurrentBranch((prevBranch) => {
           return newBranch !== prevBranch ? newBranch : prevBranch;
         });
@@ -538,6 +545,7 @@ export function useGitState({
     repoName, setRepoName,
     repoPath, setRepoPath,
     currentBranch, setCurrentBranch,
+    detachedCommit, setDetachedCommit,
     branchStatus, setBranchStatus,
     files, setFiles,
     commits, setCommits,

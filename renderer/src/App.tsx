@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { CloneRepo } from './components/CloneRepo';
+import { InitRepo } from './components/InitRepo';
 import { OpenRepo } from './components/OpenRepo';
 import { CommitPanel } from './components/CommitPanel';
 import { ActivityLog } from './components/ActivityLog';
@@ -21,6 +22,8 @@ import { SplashScreen } from './components/SplashScreen';
 import { ForcePushDialog } from './components/ForcePushDialog';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { InitGitFlowDialog } from './components/InitGitFlowDialog';
+import { ReflogDialog } from './components/ReflogDialog';
+import { StashDialog } from './components/StashDialog';
 import { StartGitFlowModal } from './components/StartGitFlowModal';
 import { AddSubmoduleModal } from './components/AddSubmoduleModal';
 import { SubmodulesPanel } from './components/SubmodulesPanel';
@@ -75,6 +78,7 @@ export default function App() {
     repoName, setRepoName,
     repoPath, setRepoPath,
     currentBranch,
+    detachedCommit,
     branchStatus,
     files,
     commits,
@@ -109,6 +113,8 @@ export default function App() {
   const [showInitGitFlowDialog, setShowInitGitFlowDialog] = useState(false);
   const [showStartGitFlowModal, setShowStartGitFlowModal] = useState(false);
   const [showAddSubmoduleModal, setShowAddSubmoduleModal] = useState(false);
+  const [showReflog, setShowReflog] = useState(false);
+  const [showStashDialog, setShowStashDialog] = useState(false);
   const [leftPanelWidth, setLeftPanelWidth] = useState(250); // px
   const [rightPanelWidth, setRightPanelWidth] = useState(350); // px
   const [isResizing, setIsResizing] = useState<'left' | 'right' | null>(null);
@@ -210,6 +216,8 @@ export default function App() {
     handleDeleteFile,
     handleStash,
     handleApplyStash,
+    handlePopStash,
+    handleStashBranch,
     handleDeleteStash,
     handleAddRemote,
     handlePull,
@@ -230,7 +238,10 @@ export default function App() {
     handleSwitchRepo,
     handleOpenNewRepo,
     handleCheckout: gitOpsCheckout,
+    handleCheckoutCommit,
     handleCreateBranch,
+    handleSetUpstream,
+    handleUnsetUpstream,
     handleDeleteBranch,
     handleDeleteRemoteBranch,
     handleRevertCommit,
@@ -260,6 +271,12 @@ export default function App() {
       console.error('Failed to get branch head index:', e);
     }
     await gitOpsCheckout(branch);
+  };
+
+  // Creates a branch at a specific commit (reflog / commit context menu)
+  const handleCreateBranchAt = async (commitHash: string, branchName: string): Promise<boolean> => {
+    await handleCreateBranch(branchName, { startPoint: commitHash });
+    return true;
   };
 
   useEffect(() => {
@@ -423,6 +440,7 @@ export default function App() {
           repoName={repoName}
           currentRepoPath={repoPath}
           currentBranch={currentBranch}
+          detachedCommit={detachedCommit}
           hasCredentials={hasCredentials}
           branchStatus={branchStatus}
           isDisabled={isRefreshingBranches}
@@ -436,9 +454,10 @@ export default function App() {
           onOpenNew={handleOpenNewRepo}
           onOpenSettings={() => setShowSettingsDialog(true)}
           onPush={handlePush}
-          onPull={handlePull}
+          onPull={() => handlePull()}
           onFetch={handleFetch}
-          onStash={handleStash}
+          onStash={() => setShowStashDialog(true)}
+          onShowReflog={() => setShowReflog(true)}
           onToggleGraphs={() => {
             setShowGraphs(!showGraphs);
             if (!showGraphs) setShowAgentSession(false);
@@ -578,12 +597,16 @@ export default function App() {
                     onDeleteBranch={handleDeleteBranch}
                     onDeleteRemoteBranch={handleDeleteRemoteBranch}
                     onMergeBranch={handleMergeBranch}
+                    onSetUpstream={handleSetUpstream}
+                    onUnsetUpstream={handleUnsetUpstream}
                     onFinishGitFlow={gitOps.handleFinishGitFlow}
                     onSetLoading={(loading, message) => {
                       setIsLoading(loading);
                       setLoadingMessage(message);
                     }}
                     onApplyStash={handleApplyStash}
+                    onPopStash={handlePopStash}
+                    onStashBranch={handleStashBranch}
                     onDeleteStash={handleDeleteStash}
                     onRefresh={() => repoPath && refreshAllData(repoPath)}
                     isCreateDialogOpen={showCreateBranchDialog}
@@ -635,13 +658,19 @@ export default function App() {
             <div className={`${compactPanel === 'history' ? 'flex' : 'hidden'} xl:flex flex-1 h-full w-full flex-col min-w-0 ${showLeftPanel ? 'xl:pl-2' : ''} ${showBottomPanel ? 'xl:pr-2' : ''}`}>
               {!repoName ? (
                 <div className="rounded-lg border border-border bg-card/50 overflow-hidden h-full">
-                  <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as 'clone' | 'open')} className="h-full flex flex-col">
-                    <TabsList className="grid w-full grid-cols-2 bg-card/50 border-b border-border rounded-none flex-none">
+                  <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as 'clone' | 'open' | 'init')} className="h-full flex flex-col">
+                    <TabsList className="grid w-full grid-cols-3 bg-card/50 border-b border-border rounded-none flex-none">
                       <TabsTrigger
                         value="clone"
                         className="data-[state=active]:bg-secondary/50 data-[state=active]:border-b-2 data-[state=active]:border-emerald-500"
                       >
                         Clone Repository
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="init"
+                        className="data-[state=active]:bg-secondary/50 data-[state=active]:border-b-2 data-[state=active]:border-violet-500"
+                      >
+                        New Repository
                       </TabsTrigger>
                       <TabsTrigger
                         value="open"
@@ -652,6 +681,9 @@ export default function App() {
                     </TabsList>
                     <TabsContent value="clone" className="p-6 m-0 flex-1 overflow-y-auto">
                       <CloneRepo onClone={handleClone} />
+                    </TabsContent>
+                    <TabsContent value="init" className="p-6 m-0 flex-1 overflow-y-auto">
+                      <InitRepo onInitialized={handleOpenRepo} />
                     </TabsContent>
                     <TabsContent value="open" className="p-6 m-0 flex-1 overflow-y-auto">
                       <OpenRepo onOpen={handleOpenRepo} />
@@ -678,6 +710,8 @@ export default function App() {
                     onStashAction={refreshHistory}
                     onLoadMore={(amount) => setHistoryLimit(prev => Math.min(prev + amount, 2000))}
                     onCherryPick={handleCherryPick}
+                    onCheckoutCommit={handleCheckoutCommit}
+                    onCreateBranchAt={handleCreateBranchAt}
                     onRevertCommit={handleRevertCommit}
                     onResetCommits={handleResetCommits}
                     onBranchDropAction={gitOps.handleBranchDropAction}
@@ -777,6 +811,21 @@ export default function App() {
         onClose={() => setShowForcePushDialog(false)}
         onConfirm={handleForcePush}
         targetBranch={currentBranch}
+      />
+
+      <StashDialog
+        open={showStashDialog}
+        onOpenChange={setShowStashDialog}
+        changedFileCount={files.length}
+        onStash={(message, options) => handleStash(undefined, options, message)}
+      />
+
+      <ReflogDialog
+        open={showReflog}
+        onOpenChange={setShowReflog}
+        onCheckoutCommit={handleCheckoutCommit}
+        onCreateBranch={handleCreateBranchAt}
+        onResetTo={handleResetCommits}
       />
 
       <ShortcutsModal

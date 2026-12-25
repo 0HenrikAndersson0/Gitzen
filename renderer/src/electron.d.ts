@@ -38,6 +38,40 @@ declare global {
     type: 'both-modified' | 'deleted-by-us' | 'deleted-by-them' | 'both-added' | 'both-deleted' | 'added-by-us' | 'added-by-them' | 'unknown';
   }
 
+  /** How `git pull` integrates remote changes */
+  type PullStrategy = 'merge' | 'rebase' | 'ff-only';
+
+  interface CommitOptions {
+    signoff?: boolean;
+    noVerify?: boolean;
+    allowEmpty?: boolean;
+    author?: string;
+    coAuthors?: string[];
+  }
+
+  interface MergeOptions {
+    strategy?: 'merge' | 'ff-only' | 'squash';
+    message?: string;
+  }
+
+  interface StashOptions {
+    includeUntracked?: boolean;
+    keepIndex?: boolean;
+  }
+
+  interface CreateBranchOptions {
+    startPoint?: string;
+  }
+
+  interface ReflogEntry {
+    hash: string;
+    index: number;
+    date: string;
+    message: string;
+  }
+
+  type GitResult = { success: boolean; error?: string; errorType?: string };
+
   interface Worktree {
     path: string;
     head: string;
@@ -60,36 +94,44 @@ declare global {
     electronAPI: {
       gitClone: (url: string, path: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitOpen: (path: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      gitInit: (path: string, initialBranch?: string) => Promise<{ success: boolean; repoPath?: string; error?: string; errorType?: string }>;
       gitCreateDemoRepo: () => Promise<{ success: boolean; repoPath?: string; error?: string }>;
       gitStatus: () => Promise<{ success: boolean; files?: FileChange[]; error?: string; errorType?: string }>;
       gitStage: (files: string[]) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitUnstage: (files: string[]) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitStageAll: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitUnstageAll: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitCommit: (message: string, amend?: boolean) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      gitCommit: (message: string, amend?: boolean, options?: CommitOptions) => Promise<GitResult>;
       gitGenerateCommitMessage: () => Promise<{ success: boolean; message?: string; error?: string }>;
       gitGenerateConflictResolution: (filePath: string) => Promise<{ success: boolean; explanation?: string; resolvedCode?: string; error?: string }>;
       gitApplyConflictResolution: (filePath: string, resolvedCode: string) => Promise<{ success: boolean; error?: string }>;
-      gitUndoCommit: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitPush: (remote?: string, branch?: string, force?: boolean, overwrite?: boolean) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitPull: (remote?: string, branch?: string, targetBranch?: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitAddRemote: (name: string, url: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      gitUndoCommit: () => Promise<GitResult>;
+      gitPush: (remote?: string, branch?: string, force?: boolean, overwrite?: boolean) => Promise<GitResult>;
+      gitPull: (remote?: string, branch?: string, targetBranch?: string, strategy?: PullStrategy) => Promise<GitResult>;
+      gitAddRemote: (name: string, url: string) => Promise<GitResult>;
       gitCreateGitHubRepo: (token: string, name: string, isPrivate: boolean, description?: string) => Promise<{ success: boolean; cloneUrl?: string; ownerLogin?: string; error?: string; errorType?: string }>;
       gitGetBranchStatus: () => Promise<{ success: boolean; ahead?: number; behind?: number; hasUpstream?: boolean; upstream?: string; error?: string; errorType?: string }>;
-      gitGetCurrentBranch: () => Promise<{ success: boolean; branch?: string; error?: string; errorType?: string }>;
+      gitGetCurrentBranch: () => Promise<{ success: boolean; branch?: string; detached?: boolean; commit?: string; error?: string; errorType?: string }>;
       gitGetHistory: (maxCount?: number, filters?: HistoryFilters) => Promise<{ success: boolean; commits?: Commit[]; hasMore?: boolean; error?: string; errorType?: string }>;
       getStashes: () => Promise<{ success: boolean; stashes?: { name: string; message: string }[]; error?: string; errorType?: string }>;
-      createStash: (message?: string, files?: string[]) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      applyStash: (name: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      deleteStash: (name: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      createStash: (message?: string, files?: string[], options?: StashOptions) => Promise<GitResult>;
+      applyStash: (name: string, options?: { index?: boolean }) => Promise<GitResult>;
+      popStash: (name: string, options?: { index?: boolean }) => Promise<GitResult>;
+      getStashDiff: (name: string) => Promise<{ success: boolean; diff?: string; stat?: string; error?: string; errorType?: string }>;
+      stashBranch: (branchName: string, name: string) => Promise<GitResult>;
+      deleteStash: (name: string) => Promise<GitResult>;
       gitGetBranches: () => Promise<{ success: boolean; branches?: string[]; error?: string; errorType?: string }>;
       gitGetBranchesDetailed: () => Promise<{ success: boolean; branches?: Array<{ name: string; current: boolean; upstream?: string; ahead: number; behind: number }>; error?: string; errorType?: string }>;
       gitFetch: (remote?: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitFetchAll: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitCreateBranch: (name: string, checkout?: boolean) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      gitCheckoutBranch: (name: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      gitCreateBranch: (name: string, checkout?: boolean, options?: CreateBranchOptions) => Promise<GitResult>;
+      gitCheckoutBranch: (name: string) => Promise<GitResult>;
+      gitCheckoutCommit: (commitHash: string) => Promise<{ success: boolean; commit?: string; error?: string; errorType?: string }>;
+      gitSetUpstream: (branch: string, upstream: string) => Promise<GitResult>;
+      gitUnsetUpstream: (branch: string) => Promise<GitResult>;
       gitGetBranchHeadIndex: (name: string) => Promise<{ success: boolean; index?: number; error?: string }>;
-      gitMergeBranchToCurrent: (branchToMerge: string) => Promise<{ success: boolean; hasConflicts?: boolean; conflictedFiles?: ConflictedFile[]; error?: string; errorType?: string }>;
+      gitMergeBranchToCurrent: (branchToMerge: string, options?: MergeOptions) => Promise<{ success: boolean; hasConflicts?: boolean; squashed?: boolean; conflictedFiles?: ConflictedFile[]; error?: string; errorType?: string }>;
+      gitGetReflog: (limit?: number) => Promise<{ success: boolean; entries?: ReflogEntry[]; error?: string; errorType?: string }>;
       getConflictedFiles: () => Promise<{ success: boolean; files?: ConflictedFile[]; error?: string; errorType?: string }>;
       resolveConflict: (filePath: string, decision: 'keep' | 'delete') => Promise<{ success: boolean; error?: string; errorType?: string }>;
       abortMerge: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
@@ -103,7 +145,7 @@ declare global {
       gitAbortRebase: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitContinueRebase: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitGetRebaseStatus: () => Promise<{ success: boolean; inProgress: boolean; currentStep?: number; totalSteps?: number; stoppedMessage?: string; error?: string; errorType?: string }>;
-      gitCherryPick: (commitHash: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      gitCherryPick: (commitHash: string, toCommitHash?: string) => Promise<GitResult>;
       gitAbortCherryPick: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitContinueCherryPick: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
       gitSkipCherryPick: () => Promise<{ success: boolean; error?: string; errorType?: string }>;
@@ -153,8 +195,9 @@ declare global {
       renameBranch: (oldName: string, newName: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       deleteRemoteBranch: (branchName: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       deleteTag: (tagName: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      createTag: (name: string, commitHash?: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
-      pushTag: (tagName: string, remote?: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      createTag: (name: string, commitHash?: string, message?: string) => Promise<GitResult>;
+      pushTag: (tagName: string, remote?: string) => Promise<GitResult>;
+      pushTags: (remote?: string) => Promise<GitResult>;
       getRemoteTags: (remote?: string) => Promise<{ success: boolean; tags?: string[]; error?: string; errorType?: string }>;
       getTagsForCommit: (commitHash: string) => Promise<{ success: boolean; tags?: string[]; error?: string; errorType?: string }>;
       testGitCredentials: (remoteUrl: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
@@ -165,6 +208,8 @@ declare global {
       getMergeToolPath: () => Promise<{ success: boolean; mergeToolPath?: string; error?: string; errorType?: string }>; setMergeToolPath: (path: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       getMaxCommits: () => Promise<{ success: boolean; maxCommits?: number; error?: string; errorType?: string }>;
       setMaxCommits: (maxCommits: number) => Promise<{ success: boolean; error?: string; errorType?: string }>;
+      getPullStrategy: () => Promise<{ success: boolean; strategy?: PullStrategy; error?: string; errorType?: string }>;
+      setPullStrategy: (strategy: PullStrategy) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       getTheme: () => Promise<{ success: boolean; theme?: string; error?: string; errorType?: string }>;
       setTheme: (theme: string) => Promise<{ success: boolean; error?: string; errorType?: string }>;
       getAIProvider: () => Promise<{ success: boolean; provider?: 'agy' | 'claude' | 'ollama' | 'copilot' | 'opencode'; error?: string; errorType?: string }>;

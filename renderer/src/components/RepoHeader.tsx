@@ -1,4 +1,4 @@
-import { GitBranch, FolderGit, ChevronDown, Plus, FolderOpen, Settings, ArrowUp, ArrowDown, UploadCloud, DownloadCloud, RefreshCw, Trash2, Archive, BarChart2, Filter, Terminal, Sparkles, Search, Check, MoreHorizontal } from 'lucide-react';
+import { GitBranch, FolderGit, ChevronDown, Plus, FolderOpen, Settings, ArrowUp, ArrowDown, UploadCloud, DownloadCloud, RefreshCw, Trash2, Archive, BarChart2, Filter, Terminal, Sparkles, Search, Check, MoreHorizontal, History } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { Button } from './ui/button';
@@ -9,6 +9,8 @@ interface RepoHeaderProps {
   repoName: string | null;
   currentRepoPath?: string | null;
   currentBranch: string;
+  /** Short hash of the commit HEAD points at while detached (currentBranch is empty then) */
+  detachedCommit?: string | null;
   hasCredentials: boolean;
   branchStatus?: {
     ahead: number;
@@ -28,6 +30,7 @@ interface RepoHeaderProps {
   onPull?: () => void;
   onFetch?: () => void;
   onStash?: () => void;
+  onShowReflog?: () => void;
   onToggleGraphs?: () => void;
   onToggleFilters?: () => void;
   onToggleAgentSession?: () => void;
@@ -35,7 +38,7 @@ interface RepoHeaderProps {
   isShowingAgentSession?: boolean;
 }
 
-export const RepoHeader = memo(function RepoHeader({ repoName, currentRepoPath, currentBranch, hasCredentials, branchStatus, isDisabled, canStash, isShowingGraphs, isShowingFilters, isShowingAgentSession, superprojectPath, onOpenSuperproject, onSwitchRepo, onOpenNew, onOpenSettings, onPush, onPull, onFetch, onStash, onToggleGraphs, onToggleFilters, onToggleAgentSession, onStartGitFlow }: RepoHeaderProps) {
+export const RepoHeader = memo(function RepoHeader({ repoName, currentRepoPath, currentBranch, detachedCommit, hasCredentials, branchStatus, isDisabled, canStash, isShowingGraphs, isShowingFilters, isShowingAgentSession, superprojectPath, onOpenSuperproject, onSwitchRepo, onOpenNew, onOpenSettings, onPush, onPull, onFetch, onStash, onShowReflog, onToggleGraphs, onToggleFilters, onToggleAgentSession, onStartGitFlow }: RepoHeaderProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [recentRepos, setRecentRepos] = useState<Array<{ name: string; path: string }>>([]);
@@ -128,6 +131,7 @@ export const RepoHeader = memo(function RepoHeader({ repoName, currentRepoPath, 
     { label: 'Flow', icon: GitBranch, action: onStartGitFlow, visible: !!onStartGitFlow, disabled: false },
     { label: 'Filters', icon: Filter, action: onToggleFilters, visible: true, disabled: false },
     { label: 'Stash', icon: Archive, action: onStash, visible: true, disabled: !canStash },
+    { label: 'Reflog', icon: History, action: onShowReflog, visible: true, disabled: false },
     { label: 'Fetch', icon: RefreshCw, action: onFetch, visible: true, disabled: false },
     { label: 'Pull', icon: DownloadCloud, action: onPull, visible: true, disabled: false },
     { label: 'Push', icon: UploadCloud, action: onPush, visible: true, disabled: false },
@@ -258,8 +262,17 @@ export const RepoHeader = memo(function RepoHeader({ repoName, currentRepoPath, 
                       </div>
                     )}
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <GitBranch className="size-4" />
-                      <span className="max-w-[120px] truncate sm:max-w-[180px] xl:max-w-none" title={currentBranch}>{currentBranch}</span>
+                      <GitBranch className={detachedCommit ? 'size-4 text-amber-400' : 'size-4'} />
+                      {detachedCommit ? (
+                        <span
+                          className="max-w-[160px] truncate text-amber-400 sm:max-w-[220px] xl:max-w-none"
+                          title={`Detached HEAD at ${detachedCommit}: new commits will not belong to any branch`}
+                        >
+                          Detached @ {detachedCommit}
+                        </span>
+                      ) : (
+                        <span className="max-w-[120px] truncate sm:max-w-[180px] xl:max-w-none" title={currentBranch}>{currentBranch}</span>
+                      )}
                       {branchStatus && branchStatus.hasUpstream && (
                         <div className="flex items-center gap-2 ml-2 text-xs">
                           <span className={`flex items-center ${branchStatus.behind > 0 ? 'text-foreground' : 'text-muted-foreground'}`} title={`${branchStatus.behind} commits behind`}>
@@ -338,6 +351,18 @@ export const RepoHeader = memo(function RepoHeader({ repoName, currentRepoPath, 
                 <Filter className="size-4" />
                 <span className="hidden min-[1350px]:inline">Filters</span>
               </Button>
+              {onShowReflog && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onShowReflog}
+                  className="hidden lg:inline-flex gap-2 border-border bg-secondary/50 hover:bg-accent text-foreground"
+                  title="Show where HEAD has been (reflog)"
+                >
+                  <History className="size-4" />
+                  <span className="hidden min-[1350px]:inline">Reflog</span>
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"

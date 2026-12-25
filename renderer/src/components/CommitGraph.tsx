@@ -1,7 +1,8 @@
-import { GitBranch, Tag, ArrowRight, GitMerge } from 'lucide-react';
+import { GitBranch, Tag, ArrowRight, GitMerge, GitCommitHorizontal, X } from 'lucide-react';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, memo, useCallback, forwardRef } from 'react';
 import { CommitDetails } from './CommitDetails';
 import { CreateTagDialog } from './CreateTagDialog';
+import { CreateBranchDialog } from './CreateBranchDialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Button } from './ui/button';
 import { FixedSizeList as List } from 'react-window';
@@ -25,7 +26,11 @@ interface CommitGraphProps {
   hasMore?: boolean;
   onStashAction?: () => void;
   onLoadMore?: (amount: number) => void;
-  onCherryPick?: (commitHash: string) => void;
+  onCherryPick?: (fromCommitHash: string, toCommitHash?: string) => void;
+  /** Check out a commit without moving a branch (detached HEAD) */
+  onCheckoutCommit?: (commitHash: string, shortHash: string) => void;
+  /** Create and check out a new branch at a commit; resolve false to keep the dialog open */
+  onCreateBranchAt?: (commitHash: string, branchName: string) => Promise<boolean>;
   onRevertCommit?: (commitHash: string) => void;
   onResetCommits?: (commitHash: string) => void;
   onBranchDropAction?: (source: string, target: string, action: 'merge' | 'rebase') => void;
@@ -214,6 +219,8 @@ export const CommitGraph = memo(function CommitGraph({
   hasMore = false,
   onLoadMore,
   onCherryPick,
+  onCheckoutCommit,
+  onCreateBranchAt,
   onRevertCommit,
   onResetCommits,
   onBranchDropAction,
@@ -236,6 +243,9 @@ export const CommitGraph = memo(function CommitGraph({
   const dropMenuRef = useRef<HTMLDivElement>(null);
   const [showTagDialog, setShowTagDialog] = useState(false);
   const [tagTargetCommit, setTagTargetCommit] = useState<string | undefined>(undefined);
+  const [branchTargetCommit, setBranchTargetCommit] = useState<string | undefined>(undefined);
+  // First commit of a cherry-pick range; the next "Cherry-pick to here" picks everything from here on
+  const [cherryPickStart, setCherryPickStart] = useState<string | null>(null);
 
   // Column widths state (persisted to localStorage)
   const [colWidths, setColWidths] = useState(loadColumnWidths);
@@ -547,6 +557,16 @@ export const CommitGraph = memo(function CommitGraph({
             <Button variant="outline" size="sm" onClick={() => onLoadMore(parseInt(loadAmount))} className="h-7 px-3 bg-primary text-primary-foreground hover:bg-primary/90 border-none text-xs">More</Button>
           </div>
         )}
+        {cherryPickStart && (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-full border border-blue-500/40 bg-secondary/90 backdrop-blur px-4 py-1.5 text-xs text-foreground shadow-lg">
+            <span>
+              Cherry-pick range starts at <span className="font-mono font-semibold">{cherryPickStart.substring(0, 7)}</span>. Right-click the last commit to pick.
+            </span>
+            <button className="rounded-full p-0.5 hover:bg-muted text-muted-foreground hover:text-foreground" title="Cancel range selection" onClick={() => setCherryPickStart(null)}>
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {selectedCommit && <CommitDetails commit={selectedCommit} onClose={() => setSelectedCommit(null)} />}
@@ -556,10 +576,48 @@ export const CommitGraph = memo(function CommitGraph({
           <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { setTagTargetCommit(contextMenu.commitHash); setShowTagDialog(true); setContextMenu(null); }}>
             <Tag className="size-3.5 text-amber-600 dark:text-amber-400" /> Add Tag...
           </div>
-          {onCherryPick && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onCherryPick(contextMenu.commitHash); setContextMenu(null); }}><ArrowRight className="size-3.5 text-blue-400" /> Cherry Pick Commit</div>)}
+          {onCheckoutCommit && (
+            <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onCheckoutCommit(contextMenu.commitHash, contextMenu.commitHash.substring(0, 7)); setContextMenu(null); }}>
+              <GitCommitHorizontal className="size-3.5 text-muted-foreground" /> Checkout Commit (detached)
+            </div>
+          )}
+          {onCreateBranchAt && (
+            <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { setBranchTargetCommit(contextMenu.commitHash); setContextMenu(null); }}>
+              <GitBranch className="size-3.5 text-emerald-500" /> Create Branch Here...
+            </div>
+          )}
+          {onCherryPick && (!cherryPickStart || cherryPickStart === contextMenu.commitHash) && (
+            <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onCherryPick(contextMenu.commitHash); setContextMenu(null); }}>
+              <ArrowRight className="size-3.5 text-blue-400" /> Cherry Pick Commit
+            </div>
+          )}
+          {onCherryPick && (!cherryPickStart || cherryPickStart === contextMenu.commitHash) && (
+            <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { setCherryPickStart(contextMenu.commitHash); setContextMenu(null); }}>
+              <ArrowRight className="size-3.5 text-blue-400" /> Cherry-pick Range: Start Here
+            </div>
+          )}
+          {onCherryPick && cherryPickStart && cherryPickStart !== contextMenu.commitHash && (
+            <>
+              <div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onCherryPick(cherryPickStart, contextMenu.commitHash); setCherryPickStart(null); setContextMenu(null); }}>
+                <ArrowRight className="size-3.5 text-blue-400" /> Cherry-pick {cherryPickStart.substring(0, 7)} through This Commit
+              </div>
+              <div className="px-4 py-2 text-sm text-muted-foreground hover:bg-muted cursor-pointer transition-colors" onClick={() => { setCherryPickStart(null); setContextMenu(null); }}>
+                Cancel range selection
+              </div>
+            </>
+          )}
           {onRevertCommit && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onRevertCommit(contextMenu.commitHash); setContextMenu(null); }}><div className="size-3.5 flex items-center justify-center font-bold text-red-400 text-xs">R</div> Revert Commit</div>)}
           {onResetCommits && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2 border-t border-border mt-1 pt-1" onClick={() => { onResetCommits(contextMenu.commitHash); setContextMenu(null); }}><div className="size-3.5 flex items-center justify-center font-bold text-orange-400 text-xs">X</div> Reset Branch to Here...</div>)}
         </div>
+      )}
+
+      {onCreateBranchAt && (
+        <CreateBranchDialog
+          open={!!branchTargetCommit}
+          onOpenChange={(open) => !open && setBranchTargetCommit(undefined)}
+          startPointLabel={(branchTargetCommit || '').substring(0, 7)}
+          onCreate={(name) => branchTargetCommit ? onCreateBranchAt(branchTargetCommit, name) : Promise.resolve(false)}
+        />
       )}
 
       {dropMenu && (
