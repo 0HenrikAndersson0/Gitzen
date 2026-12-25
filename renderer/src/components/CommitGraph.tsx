@@ -506,7 +506,7 @@ export const CommitGraph = memo(function CommitGraph({
           <button
             type="button"
             onClick={() => onCompare()}
-            className="ml-auto flex-none items-center gap-1.5 rounded-md border border-border bg-secondary/50 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+            className="ml-auto inline-flex flex-none items-center gap-1.5 rounded-md border border-border bg-secondary/50 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
             title="Compare any two branches, tags or commits, or a revision with the working tree"
           >
             <GitCompareArrows className="h-3.5 w-3.5" />
