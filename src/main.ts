@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, MenuItemConstructorOptions } from 'electron';
 import * as path from 'path';
+import * as gitService from './gitService';
 import * as recentReposService from './recentReposService';
 import * as settingsService from './settingsService';
 import * as updateService from './updateService';
@@ -43,9 +44,6 @@ const setupCrashLogging = () => {
 setupCrashLogging();
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-
-// Use git command implementation (native git commands via child_process)
-const gitService = require('./gitService');
 
 function createWindow() {
   // Create the browser window
@@ -213,6 +211,17 @@ ipcMain.handle('git:open', async (_, repoPath) => {
   return result;
 });
 
+ipcMain.handle('git:init', async (_, repoPath, initialBranch?: string) => {
+  const result = await gitService.initRepository(repoPath, initialBranch);
+  if (result.success && result.repoPath) {
+    const win = BrowserWindow.getFocusedWindow();
+    if (win) {
+      watcherService.watchRepo(result.repoPath, win);
+    }
+  }
+  return result;
+});
+
 ipcMain.handle('git:createDemoRepo', async () => {
   const result = await gitService.createDemoRepo();
   if (result.success && result.repoPath) {
@@ -244,8 +253,8 @@ ipcMain.handle('git:unstageAll', async () => {
   return await gitService.unstageAll();
 });
 
-ipcMain.handle('git:commit', async (_, message, amend) => {
-  return gitService.commit(message, amend);
+ipcMain.handle('git:commit', async (_, message, amend, options?: gitService.CommitOptions) => {
+  return gitService.commit(message, amend, options);
 });
 
 ipcMain.handle('git:generateCommitMessage', async () => {
@@ -269,8 +278,8 @@ ipcMain.handle('git:push', async (_, remote, branch, force, overwrite) => {
   return await gitService.push(remote, branch, force, overwrite);
 });
 
-ipcMain.handle('git:pull', async (_, remote, branch, targetBranch) => {
-  return await gitService.pull(remote, branch, targetBranch);
+ipcMain.handle('git:pull', async (_, remote, branch, targetBranch, strategy?: gitService.PullStrategy) => {
+  return await gitService.pull(remote, branch, targetBranch, strategy);
 });
 
 ipcMain.handle('git:addRemote', async (_, name, url) => {
@@ -297,12 +306,24 @@ ipcMain.handle('git:getStashes', async () => {
   return await gitService.getStashes();
 });
 
-ipcMain.handle('git:createStash', async (event, message?: string, files?: string[]) => {
-  return await gitService.createStash(message, files);
+ipcMain.handle('git:createStash', async (event, message?: string, files?: string[], options?: gitService.StashOptions) => {
+  return await gitService.createStash(message, files, options);
 });
 
-ipcMain.handle('git:applyStash', async (_, name) => {
-  return await gitService.applyStash(name);
+ipcMain.handle('git:popStash', async (_, name, options?: { index?: boolean }) => {
+  return await gitService.popStash(name, options);
+});
+
+ipcMain.handle('git:getStashDiff', async (_, name) => {
+  return await gitService.getStashDiff(name);
+});
+
+ipcMain.handle('git:stashBranch', async (_, branchName, name) => {
+  return await gitService.stashBranch(branchName, name);
+});
+
+ipcMain.handle('git:applyStash', async (_, name, options?: { index?: boolean }) => {
+  return await gitService.applyStash(name, options);
 });
 
 ipcMain.handle('git:deleteStash', async (_, name) => {
@@ -325,8 +346,20 @@ ipcMain.handle('git:getBranches', async () => {
   return await gitService.getBranches();
 });
 
-ipcMain.handle('git:createBranch', async (_, name, checkout) => {
-  return await gitService.createBranch(name, checkout);
+ipcMain.handle('git:createBranch', async (_, name, checkout, options?: gitService.CreateBranchOptions) => {
+  return await gitService.createBranch(name, checkout, options);
+});
+
+ipcMain.handle('git:checkoutCommit', async (_, commitHash) => {
+  return await gitService.checkoutCommit(commitHash);
+});
+
+ipcMain.handle('git:setUpstream', async (_, branch, upstream) => {
+  return await gitService.setUpstream(branch, upstream);
+});
+
+ipcMain.handle('git:unsetUpstream', async (_, branch) => {
+  return await gitService.unsetUpstream(branch);
 });
 
 ipcMain.handle('git:checkoutBranch', async (_, name) => {
@@ -337,8 +370,8 @@ ipcMain.handle('git:getBranchHeadIndex', async (_, branchName) => {
   return await gitService.getBranchHeadIndex(branchName);
 });
 
-ipcMain.handle('git:mergeBranchToCurrent', async (_, branchToMerge) => {
-  return await gitService.mergeBranchToCurrent(branchToMerge);
+ipcMain.handle('git:mergeBranchToCurrent', async (_, branchToMerge, options?: gitService.MergeOptions) => {
+  return await gitService.mergeBranchToCurrent(branchToMerge, options);
 });
 
 ipcMain.handle('git:getRepoPath', () => {
@@ -425,12 +458,20 @@ ipcMain.handle('git:deleteTag', async (_, tagName) => {
   return await gitService.deleteTag(tagName);
 });
 
-ipcMain.handle('git:createTag', async (_, name, commitHash) => {
-  return await gitService.createTag(name, commitHash);
+ipcMain.handle('git:createTag', async (_, name, commitHash, message?: string) => {
+  return await gitService.createTag(name, commitHash, message);
 });
 
 ipcMain.handle('git:pushTag', async (_, tagName, remote) => {
   return await gitService.pushTag(tagName, remote);
+});
+
+ipcMain.handle('git:pushTags', async (_, remote) => {
+  return await gitService.pushTags(remote);
+});
+
+ipcMain.handle('git:getReflog', async (_, limit) => {
+  return await gitService.getReflog(limit);
 });
 
 ipcMain.handle('git:getRemoteTags', async (_, remote) => {
@@ -529,8 +570,8 @@ ipcMain.handle('git:continueRevert', async () => {
   return await gitService.continueRevert();
 });
 
-ipcMain.handle('git:cherryPick', async (_, commitHash) => {
-  return await gitService.cherryPick(commitHash);
+ipcMain.handle('git:cherryPick', async (_, commitHash, toCommitHash?) => {
+  return await gitService.cherryPick(commitHash, toCommitHash);
 });
 
 ipcMain.handle('git:abortCherryPick', async () => {
@@ -722,6 +763,24 @@ ipcMain.handle('settings:getMaxCommits', () => {
 ipcMain.handle('settings:setMaxCommits', (_, maxCommits: number) => {
   try {
     settingsService.setMaxCommits(maxCommits);
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+});
+
+ipcMain.handle('settings:getPullStrategy', () => {
+  try {
+    const strategy = settingsService.getPullStrategy();
+    return { success: true, strategy };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+});
+
+ipcMain.handle('settings:setPullStrategy', (_, strategy: settingsService.PullStrategy) => {
+  try {
+    settingsService.setPullStrategy(strategy);
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message || 'Unknown error' };

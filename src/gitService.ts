@@ -82,6 +82,25 @@ function getAuthEnv(remoteUrl?: string): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * Detects an operation that stopped on conflicts (merge / rebase / cherry-pick)
+ * by looking at the state files git leaves in the repository.
+ */
+function getStoppedOperationType(): 'MergeConflictError' | 'RebaseConflictError' | 'CherryPickConflictError' | undefined {
+  if (!currentRepoPath) return undefined;
+  const gitDir = path.join(currentRepoPath, '.git');
+  if (fs.existsSync(path.join(gitDir, 'rebase-merge')) || fs.existsSync(path.join(gitDir, 'rebase-apply'))) {
+    return 'RebaseConflictError';
+  }
+  if (fs.existsSync(path.join(gitDir, 'CHERRY_PICK_HEAD'))) {
+    return 'CherryPickConflictError';
+  }
+  if (fs.existsSync(path.join(gitDir, 'MERGE_HEAD'))) {
+    return 'MergeConflictError';
+  }
+  return undefined;
+}
+
 export function initializeGitService() {
   // No initialization needed for git service
 }
@@ -233,6 +252,33 @@ export async function cloneRepository(url: string, localPath: string, onProgress
   }
 }
 
+export async function initRepository(repoPath: string, initialBranch?: string): Promise<{ success: boolean; repoPath?: string; error?: string; errorType?: string }> {
+  try {
+    if (!repoPath || !repoPath.trim()) {
+      return { success: false, error: 'No folder selected' };
+    }
+
+    const target = path.resolve(repoPath.trim());
+    if (!fs.existsSync(target)) {
+      fs.mkdirSync(target, { recursive: true });
+    } else if (!fs.statSync(target).isDirectory()) {
+      return { success: false, error: 'Selected path is not a folder' };
+    }
+
+    const args = ['init'];
+    if (initialBranch && initialBranch.trim()) {
+      args.push('-b', initialBranch.trim());
+    }
+    await runGitExecFile(args, { cwd: target });
+
+    currentRepoPath = target;
+    return { success: true, repoPath: target };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
 export async function applyPatch(patch: string, options: { reverse?: boolean, cached?: boolean } = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
@@ -267,7 +313,12 @@ export async function applyPatch(patch: string, options: { reverse?: boolean, ca
   }
 }
 
-export async function createStash(message?: string, files?: string[]): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export interface StashOptions {
+  includeUntracked?: boolean;
+  keepIndex?: boolean;
+}
+
+export async function createStash(message?: string, files?: string[], options: StashOptions = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
@@ -277,6 +328,8 @@ export async function createStash(message?: string, files?: string[]): Promise<{
     const stashMessage = message || `WIP on ${branchName}`;
     
     const args = ['stash', 'push', '-m', stashMessage];
+    if (options.includeUntracked) args.push('--include-untracked');
+    if (options.keepIndex) args.push('--keep-index');
     if (files && files.length > 0) {
       args.push('--', ...files);
     }
@@ -313,15 +366,51 @@ export async function getStashes(): Promise<{ success: boolean; stashes?: { name
   }
 }
 
-export async function applyStash(stashRef: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export async function applyStash(stashRef: string, options: { index?: boolean } = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
-    await runGitCommand(`stash apply "${stashRef}"`);
+    const args = ['stash', 'apply'];
+    if (options.index) args.push('--index');
+    args.push(stashRef);
+    await runGitExecFile(args, { cwd: currentRepoPath });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
+    const conflictResult = await getConflictedFiles();
+    if (conflictResult.success && conflictResult.files && conflictResult.files.length > 0) {
+      return {
+        success: false,
+        error: 'Stash applied with conflicts. Resolve the conflicted files to continue.',
+        errorType: 'MergeConflictError'
+      };
+    }
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function popStash(stashRef: string, options: { index?: boolean } = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const args = ['stash', 'pop'];
+    if (options.index) args.push('--index');
+    args.push(stashRef);
+    await runGitExecFile(args, { cwd: currentRepoPath });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    const conflictResult = await getConflictedFiles();
+    if (conflictResult.success && conflictResult.files && conflictResult.files.length > 0) {
+      // git keeps the stash entry when the apply step fails with conflicts
+      return {
+        success: false,
+        error: 'Stash applied with conflicts. The stash entry was kept; resolve the conflicted files to continue.',
+        errorType: 'MergeConflictError'
+      };
+    }
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
   }
 }
@@ -331,7 +420,48 @@ export async function deleteStash(stashRef: string): Promise<{ success: boolean;
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
-    await runGitCommand(`stash drop "${stashRef}"`);
+    await runGitExecFile(['stash', 'drop', stashRef], { cwd: currentRepoPath });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function getStashDiff(stashRef: string): Promise<{ success: boolean; diff?: string; stat?: string; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    const cwd = currentRepoPath;
+    // Untracked files live in a separate stash parent and are only shown with
+    // --include-untracked (git >= 2.32); older git rejects the flag, so retry without it
+    const show = async (format: '--stat' | '-p') => {
+      try {
+        const { stdout } = await runGitExecFile(['stash', 'show', format, '--include-untracked', stashRef], { cwd });
+        return stdout.trim();
+      } catch (error: any) {
+        if (!/unknown option|unrecognized argument/i.test(error.message || '')) throw error;
+        const { stdout } = await runGitExecFile(['stash', 'show', format, stashRef], { cwd });
+        return stdout.trim();
+      }
+    };
+
+    const [stat, diff] = await Promise.all([show('--stat'), show('-p')]);
+    return { success: true, stat, diff };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function stashBranch(branchName: string, stashRef: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    // Creates the branch from the commit the stash was made on, then applies the stash there
+    await runGitExecFile(['stash', 'branch', branchName, stashRef], { cwd: currentRepoPath });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
@@ -505,17 +635,61 @@ export async function unstageFiles(filePaths: string[]): Promise<{ success: bool
   }
 }
 
-export async function commit(message: string, amend: boolean = false): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export interface CommitOptions {
+  /** Add a "Signed-off-by:" trailer (-s) */
+  signoff?: boolean;
+  /** Bypass pre-commit and commit-msg hooks (--no-verify) */
+  noVerify?: boolean;
+  /** Allow committing without staged changes (--allow-empty) */
+  allowEmpty?: boolean;
+  /** Override the author, as "Name <email>" */
+  author?: string;
+  /** Extra "Co-authored-by:" trailers, each as "Name <email>" */
+  coAuthors?: string[];
+}
+
+function normalizeCoAuthors(coAuthors?: string[]): string[] {
+  // Accept entries with or without the trailer prefix, e.g. "Co-authored-by: Jane <j@example.com>"
+  return (coAuthors || [])
+    .map(c => (c || '').trim())
+    .filter(Boolean)
+    .map(c => c.replace(/^co-authored-by:\s*/i, ''))
+    .filter(Boolean)
+    .map(c => `Co-authored-by: ${c}`);
+}
+
+export async function commit(message: string, amend: boolean = false, options: CommitOptions = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
 
+    const args = ['commit'];
     if (amend) {
-      await runGitExecFile(['commit', '--amend', '-m', message], { cwd: currentRepoPath! });
-    } else {
-      await runGitExecFile(['commit', '-m', message], { cwd: currentRepoPath! });
+      args.push('--amend');
     }
+    if (options.signoff) {
+      args.push('--signoff');
+    }
+    if (options.noVerify) {
+      args.push('--no-verify');
+    }
+    if (options.allowEmpty) {
+      args.push('--allow-empty');
+    }
+    if (options.author && options.author.trim()) {
+      args.push(`--author=${options.author.trim()}`);
+    }
+
+    // Trailers must be separated from the body by a blank line
+    let finalMessage = message;
+    const trailers = normalizeCoAuthors(options.coAuthors);
+    if (trailers.length > 0) {
+      finalMessage = `${message.replace(/\s+$/, '')}\n\n${trailers.join('\n')}\n`;
+    }
+
+    args.push('-m', finalMessage);
+    await runGitExecFile(args, { cwd: currentRepoPath! });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
@@ -546,6 +720,59 @@ export async function undoLastCommit(): Promise<{ success: boolean; error?: stri
   }
 }
 
+export interface ReflogEntry {
+  /** Commit HEAD pointed at after the entry was recorded */
+  hash: string;
+  /** Reflog index, e.g. "stash@{0}" style numbering: 0 is the most recent entry */
+  index: number;
+  /** When the entry was recorded, as an ISO-ish string ("2026-12-25 14:00:00 +0100") */
+  date: string;
+  /** What moved HEAD, e.g. "commit: Add feature" or "checkout: moving from main to feature" */
+  message: string;
+}
+
+/**
+ * Lists where HEAD has been (commits, checkouts, resets, merges, rebases...).
+ * This is the safety net for recovering commits that are no longer on any branch.
+ */
+export async function getReflog(limit: number = 200): Promise<{ success: boolean; entries?: ReflogEntry[]; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+
+    const maxEntries = Math.max(1, Math.min(Math.floor(limit) || 200, 5000));
+    // %gd with --date=iso renders "HEAD@{2026-12-25 14:00:00 +0100}", %gs is the reflog message.
+    // Unit separators (0x1f) keep the fields apart even when messages contain pipes or newlines.
+    const { stdout } = await runGitExecFile([
+      'reflog', 'show', 'HEAD',
+      '--date=iso',
+      '--format=%H%x1f%gd%x1f%gs',
+      '-n', `${maxEntries}`
+    ], { cwd: currentRepoPath });
+
+    const entries: ReflogEntry[] = [];
+    stdout.split('\n').forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      const [hash, selector, message = ''] = line.split('\x1f');
+      if (!hash) return;
+      entries.push({
+        hash: hash.trim(),
+        index: entries.length,
+        date: selector.replace(/^[^@]*@\{/, '').replace(/\}$/, '').trim(),
+        message: message.trim()
+      });
+    });
+
+    return { success: true, entries };
+  } catch (error: any) {
+    // An empty reflog (fresh clone with no local activity) is not an error
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
 export async function push(remote: string = 'origin', branch?: string, force: boolean = false, overwrite: boolean = false, onProgress?: (p: string) => void): Promise<{ success: boolean; error?: string; errorType?: string }> {
   const signal = startOperation();
   try {
@@ -557,16 +784,20 @@ export async function push(remote: string = 'origin', branch?: string, force: bo
     if (!url) throw new Error(`Remote '${remote}' has no URL`);
 
     const authEnv = getAuthEnv(url);
-    const branchName = branch || await getCurrentBranch().then(r => r.branch || 'main');
-
-    let forceFlag = '';
-    if (overwrite) {
-      forceFlag = ' --force';
-    } else if (force) {
-      forceFlag = ' --force-with-lease';
+    const branchName = branch || await getCurrentBranch().then(r => r.branch || '');
+    if (!branchName) {
+      return { success: false, error: 'Cannot push in a detached HEAD state. Please create or checkout a branch.', errorType: 'DetachedHeadError' };
     }
 
-    await runGitCommand(`push${forceFlag} -u ${remote} ${branchName}`, undefined, authEnv, signal, onProgress);
+    const pushArgs = ['push'];
+    if (overwrite) {
+      pushArgs.push('--force');
+    } else if (force) {
+      pushArgs.push('--force-with-lease');
+    }
+    pushArgs.push('-u', remote, branchName);
+
+    await runGitExecFile(pushArgs, { env: authEnv, signal, onProgress });
     return { success: true };
 
   } catch (error: any) {
@@ -660,7 +891,21 @@ export async function getBranchStatus(): Promise<{ success: boolean; ahead?: num
   }
 }
 
-export async function pull(remote: string = 'origin', branch?: string, targetBranch?: string, onProgress?: (p: string) => void): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export type PullStrategy = 'merge' | 'rebase' | 'ff-only';
+
+function buildPullArgs(strategy: PullStrategy, remote: string, branchName: string): string[] {
+  switch (strategy) {
+    case 'rebase':
+      return ['pull', '--rebase', remote, branchName];
+    case 'ff-only':
+      return ['pull', '--no-rebase', '--ff-only', remote, branchName];
+    case 'merge':
+    default:
+      return ['pull', '--no-rebase', remote, branchName];
+  }
+}
+
+export async function pull(remote: string = 'origin', branch?: string, targetBranch?: string, strategy?: PullStrategy, onProgress?: (p: string) => void): Promise<{ success: boolean; error?: string; errorType?: string }> {
   const signal = startOperation();
   try {
     if (!currentRepoPath) {
@@ -673,17 +918,30 @@ export async function pull(remote: string = 'origin', branch?: string, targetBra
     const authEnv = getAuthEnv(url);
     const currentBranchResult = await getCurrentBranch();
     const currentBranch = currentBranchResult.branch;
-    const remoteBranchName = branch || (currentBranch || 'main');
+    const remoteBranchName = branch || currentBranch || (targetBranch || '');
 
     // If targetBranch is specified and is NOT the current branch, we fetch to update it
     if (targetBranch && targetBranch !== currentBranch) {
-      await runGitCommand(`fetch ${remote} ${remoteBranchName}:${targetBranch}`, undefined, authEnv, signal, onProgress);
-      return { success: true };
-    } else {
-      await runGitCommand(`pull --no-rebase --ff ${remote} ${remoteBranchName}`, undefined, authEnv, signal, onProgress);
+      await runGitExecFile(['fetch', remote, `${remoteBranchName}:${targetBranch}`], { env: authEnv, signal, onProgress });
       return { success: true };
     }
+
+    if (!remoteBranchName) {
+      return { success: false, error: 'Cannot pull in a detached HEAD state. Please create or checkout a branch.', errorType: 'DetachedHeadError' };
+    }
+
+    // Fall back to the user's Gitzen preference when no strategy is given
+    const pullStrategy: PullStrategy = strategy || settingsService.getPullStrategy();
+    await runGitExecFile(buildPullArgs(pullStrategy, remote, remoteBranchName), { env: authEnv, signal, onProgress });
+    return { success: true };
   } catch (error: any) {
+    const stopped = getStoppedOperationType();
+    if (stopped === 'MergeConflictError') {
+      return { success: false, error: 'Pull resulted in merge conflicts. Please resolve them.', errorType: 'MergeConflictError' };
+    }
+    if (stopped === 'RebaseConflictError') {
+      return { success: false, error: 'Pull (rebase) paused due to conflicts. Resolve them and continue the rebase.', errorType: 'RebaseConflictError' };
+    }
     const parsed = parseGitError(error);
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
   } finally {
@@ -693,14 +951,26 @@ export async function pull(remote: string = 'origin', branch?: string, targetBra
   }
 }
 
-export async function getCurrentBranch(): Promise<{ success: boolean; branch?: string; error?: string; errorType?: string }> {
+export async function getCurrentBranch(): Promise<{ success: boolean; branch?: string; detached?: boolean; commit?: string; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
 
     const { stdout } = await runGitCommand('branch --show-current');
-    return { success: true, branch: stdout.trim() };
+    const branch = stdout.trim();
+    if (branch) {
+      return { success: true, branch };
+    }
+
+    // Empty output means detached HEAD: report the commit so the UI can label the state
+    try {
+      const { stdout: headOut } = await runGitExecFile(['rev-parse', '--short', 'HEAD'], { cwd: currentRepoPath });
+      return { success: true, branch: '', detached: true, commit: headOut.trim() };
+    } catch (e) {
+      // No commits yet (unborn branch) or any other failure: nothing to report
+      return { success: true, branch: '' };
+    }
   } catch (error: any) {
     const parsed = parseGitError(error);
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
@@ -731,7 +1001,20 @@ export async function hasUnpushedCommits(): Promise<{ success: boolean; hasUnpus
   }
 }
 
-export async function mergeBranchToCurrent(branchToMerge: string): Promise<{ success: boolean; hasConflicts?: boolean; conflictedFiles?: ConflictedFile[]; error?: string; errorType?: string }> {
+export type MergeStrategy = 'merge' | 'ff-only' | 'squash';
+
+export interface MergeOptions {
+  /**
+   * - merge:   always create a merge commit (--no-ff)
+   * - ff-only: fast-forward only, fail when the branches have diverged
+   * - squash:  stage the merged changes on top of HEAD without a merge commit
+   */
+  strategy?: MergeStrategy;
+  /** Custom merge commit message (ignored for squash) */
+  message?: string;
+}
+
+export async function mergeBranchToCurrent(branchToMerge: string, options: MergeOptions = {}): Promise<{ success: boolean; hasConflicts?: boolean; squashed?: boolean; conflictedFiles?: ConflictedFile[]; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
@@ -739,9 +1022,13 @@ export async function mergeBranchToCurrent(branchToMerge: string): Promise<{ suc
 
     // Get current branch to verify we're merging into the right branch
     const currentBranchResult = await getCurrentBranch();
-    if (!currentBranchResult.success || !currentBranchResult.branch) {
+    if (!currentBranchResult.success) {
       return { success: false, error: 'Could not determine current branch' };
     }
+    if (!currentBranchResult.branch) {
+      return { success: false, error: 'Cannot merge in a detached HEAD state. Please create or checkout a branch.', errorType: 'DetachedHeadError' };
+    }
+    const currentBranch = currentBranchResult.branch;
 
     // Check if there are uncommitted changes
     const { stdout: statusOut } = await runGitCommand('status --porcelain');
@@ -749,37 +1036,44 @@ export async function mergeBranchToCurrent(branchToMerge: string): Promise<{ suc
       return { success: false, error: 'You have uncommitted changes. Please commit or stash them before merging.' };
     }
 
+    const strategy: MergeStrategy = options.strategy || 'merge';
+
     // Perform the merge
     try {
-      const currentBranch = currentBranchResult.branch;
-      // Use --no-ff to always create a merge commit, and -m to set a proper merge message
-      const mergeMessage = currentBranch === branchToMerge
-        ? `Merge branch '${branchToMerge}'`
-        : `Merge branch '${branchToMerge}' into ${currentBranch}`;
+      const mergeMessage = options.message?.trim()
+        || (currentBranch === branchToMerge
+          ? `Merge branch '${branchToMerge}'`
+          : `Merge branch '${branchToMerge}' into ${currentBranch}`);
 
       // Use execFile to avoid shell quoting issues
-      await runGitExecFile(['merge', branchToMerge, '--no-ff', '-m', mergeMessage], {
+      const mergeArgs = ['merge'];
+      if (strategy === 'ff-only') mergeArgs.push('--ff-only');
+      if (strategy === 'squash') mergeArgs.push('--squash');
+      if (strategy === 'merge') mergeArgs.push('--no-ff', '-m', mergeMessage);
+      mergeArgs.push(branchToMerge);
+
+      await runGitExecFile(mergeArgs, {
         cwd: currentRepoPath!,
         maxBuffer: 10 * 1024 * 1024,
       });
-      return { success: true };
+      return { success: true, squashed: strategy === 'squash' };
     } catch (mergeError: any) {
-      // When git merge fails with conflicts, it leaves the repo in a merge state
-      // Check if we're in a merge state by checking for MERGE_HEAD
+      // When a merge stops on conflicts, git leaves the files unmerged in the index.
+      // This covers normal merges as well as squash merges (which don't create MERGE_HEAD).
+      const conflictedFilesResult = await getConflictedFiles();
+      if (conflictedFilesResult.success && conflictedFilesResult.files && conflictedFilesResult.files.length > 0) {
+        return {
+          success: false,
+          hasConflicts: true,
+          conflictedFiles: conflictedFilesResult.files,
+          error: `Merge conflict occurred while merging ${branchToMerge}`,
+          errorType: 'MergeConflictError'
+        };
+      }
+
       const mergeHeadPath = path.join(currentRepoPath!, '.git', 'MERGE_HEAD');
       if (fs.existsSync(mergeHeadPath)) {
-        // We're in a merge state, check for conflicted files
-        const conflictedFilesResult = await getConflictedFiles();
-        if (conflictedFilesResult.success && conflictedFilesResult.files && conflictedFilesResult.files.length > 0) {
-          return {
-            success: false,
-            hasConflicts: true,
-            conflictedFiles: conflictedFilesResult.files,
-            error: `Merge conflict occurred while merging ${branchToMerge}`,
-            errorType: 'MergeConflictError'
-          };
-        }
-        // In merge state but no conflicted files (shouldn't happen, but handle gracefully)
+        // In merge state but no conflicted files detected (shouldn't happen, but handle gracefully)
         return {
           success: false,
           hasConflicts: true,
@@ -1079,17 +1373,70 @@ export async function fetchRemote(remote: string = 'origin', onProgress?: (p: st
   }
 }
 
-export async function createBranch(name: string, checkout: boolean = true): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export async function createBranch(name: string, checkout: boolean = true, options: CreateBranchOptions = {}): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
 
-    if (checkout) {
-      await runGitCommand(`checkout -b ${name}`);
-    } else {
-      await runGitCommand(`branch ${name}`);
+    // startPoint lets the user base the new branch on another branch, tag or commit
+    const startPoint = options?.startPoint?.trim();
+    const branchArgs = checkout ? ['checkout', '-b', name] : ['branch', name];
+    if (startPoint) branchArgs.push(startPoint);
+
+    await runGitExecFile(branchArgs, { cwd: currentRepoPath });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export interface CreateBranchOptions {
+  /** Branch, remote branch, tag or commit to base the new branch on (default: HEAD) */
+  startPoint?: string;
+}
+
+export async function checkoutCommit(ref: string): Promise<{ success: boolean; commit?: string; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
     }
+    if (!ref || !ref.trim()) {
+      return { success: false, error: 'No commit specified' };
+    }
+
+    await runGitExecFile(['checkout', '--detach', ref.trim()], { cwd: currentRepoPath });
+    const { stdout } = await runGitExecFile(['rev-parse', '--short', 'HEAD'], { cwd: currentRepoPath });
+    return { success: true, commit: stdout.trim() };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function setUpstream(branch: string, upstream: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    if (!branch?.trim() || !upstream?.trim()) {
+      return { success: false, error: 'Branch and upstream are required' };
+    }
+    await runGitExecFile(['branch', '--set-upstream-to', upstream.trim(), branch.trim()], { cwd: currentRepoPath });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function unsetUpstream(branch: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+    await runGitExecFile(['branch', '--unset-upstream', branch.trim()], { cwd: currentRepoPath });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
@@ -1658,7 +2005,7 @@ export async function deleteTag(tagName: string): Promise<{ success: boolean; er
       return { success: false, error: 'No repository open' };
     }
 
-    await runGitCommand(`tag -d ${tagName}`);
+    await runGitExecFile(['tag', '-d', tagName], { cwd: currentRepoPath });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
@@ -1666,14 +2013,22 @@ export async function deleteTag(tagName: string): Promise<{ success: boolean; er
   }
 }
 
-export async function createTag(name: string, commitHash?: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+export async function createTag(name: string, commitHash?: string, message?: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
 
-    const command = commitHash ? `tag ${name} ${commitHash}` : `tag ${name}`;
-    await runGitCommand(command);
+    // A message makes it an annotated tag (stored as a full object with tagger/date);
+    // without one it's a lightweight tag that just points at the commit
+    const args = ['tag'];
+    if (message && message.trim()) {
+      args.push('-a', '-m', message.trim());
+    }
+    args.push(name);
+    if (commitHash) args.push(commitHash);
+
+    await runGitExecFile(args, { cwd: currentRepoPath });
     return { success: true };
   } catch (error: any) {
     const errorMsg = error.message || error.stderr || 'Unknown error';
@@ -1694,11 +2049,34 @@ export async function pushTag(tagName: string, remote: string = 'origin'): Promi
     if (!url) throw new Error(`Remote '${remote}' has no URL`);
 
     const authEnv = getAuthEnv(url);
-    await runGitCommand(`push ${remote} ${tagName}`, undefined, authEnv);
+    await runGitExecFile(['push', remote, tagName], { env: authEnv });
     return { success: true };
   } catch (error: any) {
     const parsed = parseGitError(error);
     return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  }
+}
+
+export async function pushTags(remote: string = 'origin'): Promise<{ success: boolean; error?: string; errorType?: string }> {
+  const signal = startOperation();
+  try {
+    if (!currentRepoPath) {
+      return { success: false, error: 'No repository open' };
+    }
+
+    const { url } = await getRemoteUrl(remote);
+    if (!url) throw new Error(`Remote '${remote}' has no URL`);
+
+    const authEnv = getAuthEnv(url);
+    await runGitExecFile(['push', remote, '--tags'], { env: authEnv, signal });
+    return { success: true };
+  } catch (error: any) {
+    const parsed = parseGitError(error);
+    return { success: false, error: parsed.message || 'Unknown error', errorType: parsed.type };
+  } finally {
+    if (currentAbortController?.signal === signal) {
+      currentAbortController = null;
+    }
   }
 }
 
@@ -2266,18 +2644,58 @@ export async function continueRevert(): Promise<{ success: boolean; error?: stri
   }
 }
 
-export async function cherryPick(commitHash: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
+/**
+ * Cherry-picks a single commit, or every commit from `fromCommitHash` up to and
+ * including `toCommitHash` (applied oldest first). The start commit is included,
+ * so `A..B` here means "A through B" rather than git's exclusive range.
+ */
+export async function cherryPick(fromCommitHash: string, toCommitHash?: string): Promise<{ success: boolean; error?: string; errorType?: string }> {
   try {
     if (!currentRepoPath) {
       return { success: false, error: 'No repository open' };
     }
+    const cwd = currentRepoPath;
+    const to = toCommitHash && toCommitHash.trim();
+
     // -x appends "(cherry picked from commit ...)" to the message
-    await runGitCommand(`cherry-pick -x ${commitHash}`);
-    return { success: true };
+    if (!to) {
+      await runGitExecFile(['cherry-pick', '-x', fromCommitHash], { cwd });
+      return { success: true };
+    }
+
+    try {
+      // "<from>^..<to>" includes <from> itself
+      await runGitExecFile(['cherry-pick', '-x', `${fromCommitHash}^..${to}`], { cwd });
+      return { success: true };
+    } catch (rangeError: any) {
+      const msg = rangeError.message || '';
+      // A root commit has no parent, so "<from>^" does not resolve: build the list ourselves
+      if (!/unknown revision|bad revision|ambiguous argument/i.test(msg)) {
+        throw rangeError;
+      }
+      const { stdout } = await runGitExecFile(['rev-list', '--reverse', '--topo-order', `${fromCommitHash}..${to}`], { cwd });
+      const hashes = stdout.split('\n').map(h => h.trim()).filter(Boolean);
+
+      // Only include the root commit itself when it is not already on the current branch
+      // (picking it again would produce an empty commit and stop the cherry-pick)
+      let startIsOnHead = false;
+      try {
+        await runGitExecFile(['merge-base', '--is-ancestor', fromCommitHash, 'HEAD'], { cwd });
+        startIsOnHead = true;
+      } catch (e) {
+        startIsOnHead = false;
+      }
+      const commits = startIsOnHead ? hashes : [fromCommitHash, ...hashes];
+      if (commits.length === 0) {
+        return { success: false, error: 'No commits found in the selected range' };
+      }
+      await runGitExecFile(['cherry-pick', '-x', ...commits], { cwd });
+      return { success: true };
+    }
   } catch (error: any) {
     const errorMsg = error.message || error.stderr || 'Unknown error';
     if (errorMsg.includes('conflict') || errorMsg.includes('after resolving the conflicts')) {
-      return { success: false, error: 'Cherry-pick paused due to conflicts' };
+      return { success: false, error: 'Cherry-pick paused due to conflicts', errorType: 'CherryPickConflictError' };
     }
     return { success: false, error: errorMsg };
   }

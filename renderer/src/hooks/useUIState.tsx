@@ -8,7 +8,7 @@ interface LogEntry {
 }
 
 export function useUIState() {
-  const [activeTab, setActiveTab] = useState<'clone' | 'open'>('clone');
+  const [activeTab, setActiveTab] = useState<'clone' | 'open' | 'init'>('clone');
   const [showAddRemoteDialog, setShowAddRemoteDialog] = useState(false);
   const [showForcePushDialog, setShowForcePushDialog] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);

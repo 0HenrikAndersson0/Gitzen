@@ -26,6 +26,11 @@ Gitzen aims to provide a reliable and efficient interface for managing Git repos
 - **Intuitive Commit History:** Clear commit history tree with robust branch and tag visualization.
 - **Rich Diff Viewer:** Inspect file changes with a fluid side-by-side or unified diff viewer, featuring full character and word-level diffing.
 - **Selective Staging:** Easily stage and unstage specific hunks, or even individual lines of code directly from the UI.
+- **Flexible Commits:** Sign-off, co-authors, author override, empty commits, or skipping hooks with a click.
+- **Branches & Merges:** Create branches from any branch or commit, set upstream tracking, and merge with a merge commit, fast-forward only, or squash.
+- **Pull Your Way:** Choose merge, rebase, or fast-forward-only pulls in Settings; conflicts open the conflict resolver.
+- **Reflog & Recovery:** Browse where HEAD has been, check out any commit, or create a branch there to recover lost work.
+- **Tags & Stashes:** Annotated tags, push all tags, stashes with untracked files, pop, inspect changes, or apply a stash to a new branch.
 - **Repository Analytics:** Visualize repository churn, file types, and code activity using built-in interactive charts.
 - **Modern UI & Themes:** Hand-crafted, modern themes (Dark & Light) optimized for minimal eye strain, built with Tailwind CSS and Radix UI.
 - **Native Git Integration:** Explicitly shells out to your local system's `git` binary—no outdated NodeGit dependencies.
@@ -84,7 +89,7 @@ Run the unit tests with `npm test`. The responsive Electron UI checks can be run
 npm run test:ui
 ```
 
-The UI test starts Vite if needed, launches Electron with an isolated profile, checks seven window sizes, and saves screenshots to `test-results/ui-responsive/`.
+The UI test starts Vite if needed, launches Electron with an isolated profile, checks seven window sizes, and saves screenshots to `test-results/ui-responsive/`. The P0 workflow smoke test (`npm run test:ui:p0`) drives the commit, branch, merge, reflog, stash, tag, and settings dialogs through the real UI against a temporary repository.
 
 ## 🛠 Architecture & Tech Stack
 

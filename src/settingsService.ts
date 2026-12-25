@@ -10,7 +10,12 @@ interface AppSettings {
   ollamaHost?: string;
   opencodeModel?: string;
   hasSeenTour?: boolean;
+  pullStrategy?: PullStrategy;
 }
+
+export type PullStrategy = 'merge' | 'rebase' | 'ff-only';
+
+export const PULL_STRATEGIES: PullStrategy[] = ['merge', 'rebase', 'ff-only'];
 
 let userDataPath: string | null = null;
 
@@ -72,6 +77,19 @@ export function getMaxCommits(): number {
 export function setMaxCommits(maxCommits: number): void {
   const settings = loadSettings();
   settings.maxCommits = maxCommits;
+  saveSettings(settings);
+}
+
+/** How `git pull` integrates remote changes when no explicit strategy is requested. Defaults to a merge. */
+export function getPullStrategy(): PullStrategy {
+  const settings = loadSettings();
+  const strategy = settings.pullStrategy;
+  return PULL_STRATEGIES.includes(strategy as PullStrategy) ? (strategy as PullStrategy) : 'merge';
+}
+
+export function setPullStrategy(strategy: PullStrategy): void {
+  const settings = loadSettings();
+  settings.pullStrategy = strategy;
   saveSettings(settings);
 }
 

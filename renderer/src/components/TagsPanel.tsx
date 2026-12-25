@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, memo } from 'react';
-import { Tag, Trash2, Plus, CloudUpload, ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { Tag, Trash2, Plus, CloudUpload, ChevronDown, ChevronRight, Search, GitCommitHorizontal, UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
@@ -116,6 +116,40 @@ export const TagsPanel = memo(function TagsPanel({
     }
   };
 
+  const handlePushAllTags = async () => {
+    onSetLoading?.(true, 'Pushing all tags to origin...');
+    try {
+      const result = await window.electronAPI.pushTags('origin');
+      if (result.success) {
+        toast.success('All tags pushed to origin');
+        await loadTags(false);
+      } else {
+        toast.error(result.error || 'Failed to push tags');
+      }
+    } catch (error) {
+      toast.error('Failed to push tags');
+    } finally {
+      onSetLoading?.(false);
+    }
+  };
+
+  // Tags are not branches: checking one out leaves HEAD detached at the tagged commit
+  const handleCheckoutTag = async (tagName: string) => {
+    onSetLoading?.(true, `Checking out tag ${tagName}...`);
+    try {
+      const result = await window.electronAPI.gitCheckoutCommit(tagName);
+      if (result.success) {
+        toast.info(`Detached HEAD at tag ${tagName} (${result.commit || tagName}). Create a branch to keep new commits.`, { duration: 6000 });
+      } else {
+        toast.error(result.error || `Failed to check out tag ${tagName}`);
+      }
+    } catch (error) {
+      toast.error(`Failed to check out tag ${tagName}`);
+    } finally {
+      onSetLoading?.(false);
+    }
+  };
+
   const handleDeleteTag = async (tagName: string) => {
     setDeleteDialog(tagName);
   };
@@ -152,6 +186,20 @@ export const TagsPanel = memo(function TagsPanel({
           <Tag className="size-4" />
           <h3 className="font-semibold text-sm">Tags</h3>
         </div>
+        <div className="flex items-center gap-1">
+        {hasRemote && tags.some(t => t.isPushed === false) && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePushAllTags();
+            }}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors bg-secondary text-foreground hover:bg-muted dark:text-amber-400 dark:hover:bg-amber-600/20"
+            title="Push all local tags that are not on origin yet (git push --tags)"
+          >
+            <UploadCloud className="size-3" />
+            Push all
+          </button>
+        )}
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -162,6 +210,7 @@ export const TagsPanel = memo(function TagsPanel({
           <Plus className="size-3" />
           New
         </button>
+        </div>
       </div>
       {isExpanded && (
         <div className="flex flex-col">
@@ -202,6 +251,16 @@ export const TagsPanel = memo(function TagsPanel({
                         </div>
                       </div>
                       <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCheckoutTag(tag.name);
+                          }}
+                          title="Check out this tag (detached HEAD)"
+                          className="p-1 rounded-md hover:bg-muted text-foreground hover:text-muted-foreground"
+                        >
+                          <GitCommitHorizontal className="size-3.5" />
+                        </button>
                         {hasRemote && tag.isPushed === false && (
                           <button
                             onClick={(e) => {

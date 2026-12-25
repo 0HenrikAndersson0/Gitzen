@@ -23,7 +23,7 @@ export function useGitOperations({
   const {
     repoPath, setRepoPath,
     setRepoName,
-    currentBranch, setCurrentBranch,
+    currentBranch, setCurrentBranch, setDetachedCommit,
     files, setFiles,
     setCommits,
     setStashes,
@@ -62,16 +62,22 @@ export function useGitOperations({
 
   const { filesRef, setCommitMessage } = refs;
 
-  const handleCommit = useCallback(async (message: string, amend: boolean = false) => {
+  const handleCommit = useCallback(async (message: string, amend: boolean = false, options?: CommitOptions) => {
     const currentFiles = filesRef.current;
     const stagedFiles = currentFiles.filter((f: FileChange) => f.staged);
-    addLog('info', amend ? `Amending commit...` : `Committing ${stagedFiles.length} file(s)...`);
+    const action = amend ? 'Amending commit' : `Committing ${stagedFiles.length} file(s)`;
+    const extras = [
+      options?.signoff ? 'signed-off' : null,
+      options?.noVerify ? 'hooks skipped' : null,
+      options?.coAuthors?.length ? `${options.coAuthors.length} co-author(s)` : null,
+    ].filter(Boolean);
+    addLog('info', `${action}${extras.length ? ` (${extras.join(', ')})` : ''}...`);
 
     await withLoading(amend ? 'Amending commit...' : 'Committing changes...', async () => {
       try {
-        const result = await window.electronAPI.gitCommit(message, amend);
+        const result = await window.electronAPI.gitCommit(message, amend, options);
         if (result.success) {
-          addLog('success', amend ? `Amended commit: "${message}"` : `Committed: "${message}"`);
+          addLog('success', amend ? `Amended commit: "${message.split('\n')[0]}"` : `Committed: "${message.split('\n')[0]}"`);
           toast.success('Changes committed successfully!');
           setCommitMessage('');
           await refreshStatusInternal();
@@ -260,12 +266,17 @@ export function useGitOperations({
     });
   };
 
-  const handleStash = async (files?: string[]) => {
-    const msg = files && files.length > 0 ? `Stashing ${files.length} selected file(s)...` : 'Stashing changes...';
+  const handleStash = async (files?: string[], options?: StashOptions, message?: string) => {
+    const scope = files && files.length > 0 ? `${files.length} selected file(s)` : 'changes';
+    const extras = [
+      options?.includeUntracked ? 'including untracked' : null,
+      options?.keepIndex ? 'keeping staged changes' : null,
+    ].filter(Boolean);
+    const msg = `Stashing ${scope}${extras.length ? ` (${extras.join(', ')})` : ''}...`;
     addLog('info', msg);
     await withLoading(msg, async () => {
       try {
-        const result = await window.electronAPI.createStash(undefined, files);
+        const result = await window.electronAPI.createStash(message, files, options);
         if (result.success) {
           addLog('success', 'Changes stashed successfully');
           toast.success('Changes stashed successfully!');
@@ -283,11 +294,11 @@ export function useGitOperations({
     });
   };
 
-  const handleApplyStash = async (name: string) => {
+  const handleApplyStash = async (name: string, options?: { index?: boolean }) => {
     addLog('info', `Applying stash ${name}...`);
     await withLoading(`Applying stash ${name}...`, async () => {
       try {
-        const result = await window.electronAPI.applyStash(name);
+        const result = await window.electronAPI.applyStash(name, options);
         if (result.success) {
           addLog('success', `Stash ${name} applied successfully`);
           toast.success(`Stash ${name} applied successfully!`);
@@ -295,12 +306,84 @@ export function useGitOperations({
           await refreshStashesInternal();
         } else {
           addLog('error', result.error || 'Failed to apply stash');
-          toast.error(result.error || 'Failed to apply stash');
+          if (result.errorType === 'MergeConflictError') {
+            const conflictedResult = await window.electronAPI.getConflictedFiles();
+            if (conflictedResult.success && conflictedResult.files) {
+              setConflictedFiles(conflictedResult.files);
+              setShowMergeConflictDialog(true);
+            }
+            await refreshStatusInternal();
+            toast.warning(result.error || 'Stash applied with conflicts');
+          } else {
+            toast.error(result.error || 'Failed to apply stash');
+          }
         }
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : 'Unknown error';
         addLog('error', `Apply stash failed: ${errorMsg}`);
         toast.error(`Apply stash failed: ${errorMsg}`);
+      }
+    });
+  };
+
+  const handlePopStash = async (name: string) => {
+    addLog('info', `Popping stash ${name}...`);
+    await withLoading(`Popping stash ${name}...`, async () => {
+      try {
+        const result = await window.electronAPI.popStash(name);
+        if (result.success) {
+          addLog('success', `Stash ${name} applied and removed`);
+          toast.success(`Stash ${name} applied and removed`);
+          await refreshStatusInternal();
+          await refreshStashesInternal();
+        } else {
+          addLog('error', result.error || 'Failed to pop stash');
+          if (result.errorType === 'MergeConflictError') {
+            const conflictedResult = await window.electronAPI.getConflictedFiles();
+            if (conflictedResult.success && conflictedResult.files) {
+              setConflictedFiles(conflictedResult.files);
+              setShowMergeConflictDialog(true);
+            }
+            await refreshStatusInternal();
+            await refreshStashesInternal();
+            toast.warning(result.error || 'Stash applied with conflicts');
+          } else {
+            toast.error(result.error || 'Failed to pop stash');
+          }
+        }
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Pop stash failed: ${errorMsg}`);
+        toast.error(`Pop stash failed: ${errorMsg}`);
+      }
+    });
+  };
+
+  const handleStashBranch = async (branchName: string, name: string) => {
+    addLog('info', `Applying stash ${name} on new branch ${branchName}...`);
+    await withLoading(`Creating branch ${branchName} from stash...`, async () => {
+      try {
+        const result = await window.electronAPI.stashBranch(branchName, name);
+        if (result.success) {
+          addLog('success', `Applied stash ${name} on new branch ${branchName}`);
+          toast.success(`Branch ${branchName} created with stash applied`);
+          setCurrentBranch(branchName);
+          await Promise.all([
+            refreshBranchInternal(),
+            refreshStatusInternal(),
+            refreshHistoryInternal(),
+            refreshStashesInternal(),
+            refreshBranchStatusInternal(),
+            refreshBranchesInternal()
+          ]);
+        } else {
+          addLog('error', result.error || 'Failed to create branch from stash');
+          toast.error(result.error || 'Failed to create branch from stash');
+        }
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Branch from stash failed: ${errorMsg}`);
+        toast.error(`Branch from stash failed: ${errorMsg}`);
       }
     });
   };
@@ -345,18 +428,21 @@ export function useGitOperations({
     });
   };
 
-  const handlePull = async () => {
-    addLog('info', `Pulling from origin/${currentBranch}...`);
-    await withLoading(`Pulling from origin/${currentBranch}...`, async () => {
+  const handlePull = async (strategy?: PullStrategy) => {
+    const branchLabel = currentBranch || 'detached HEAD';
+    const strategyLabel = strategy ? ` (${strategy})` : '';
+    addLog('info', `Pulling from origin/${branchLabel}${strategyLabel}...`);
+    await withLoading(`Pulling from origin/${branchLabel}...`, async () => {
       try {
-        const result = await window.electronAPI.gitPull('origin', currentBranch);
+        const result = await window.electronAPI.gitPull('origin', currentBranch, undefined, strategy);
         if (result.success) {
           setHasCredentials(true);
-          addLog('success', `Successfully pulled from origin/${currentBranch}`);
+          addLog('success', `Successfully pulled from origin/${branchLabel}`);
           toast.success('Pulled successfully!');
           await refreshStatusInternal();
           await refreshHistoryInternal();
           await refreshBranchStatusInternal();
+          await refreshBranchesInternal();
         } else {
           const errorMsg = result.error || 'Failed to pull';
           addLog('error', errorMsg);
@@ -364,6 +450,12 @@ export function useGitOperations({
             if (result.errorType === 'MergeConflictError') {
               setShowMergeConflictDialog(true);
               toast.error('Pull resulted in merge conflicts. Please resolve them.');
+              await refreshStatusInternal();
+            } else if (result.errorType === 'RebaseConflictError') {
+              // The rebase banner takes over: resolve conflicts, then Continue
+              await refreshRebaseStatusInternal();
+              await refreshStatusInternal();
+              toast.warning('Pull (rebase) paused due to conflicts. Resolve them and continue the rebase.');
             } else if (result.errorType === 'DetachedHeadError') {
               toast.error('Cannot pull in a detached HEAD state. Please create or checkout a branch.');
             } else {
@@ -549,20 +641,27 @@ export function useGitOperations({
     });
   };
 
-  const handleCherryPick = async (commitHash: string) => {
-    addLog('info', `Cherry-picking commit ${commitHash.substring(0, 7)}...`);
-    await withLoading(`Cherry-picking ${commitHash.substring(0, 7)}...`, async () => {
+  const handleCherryPick = async (commitHash: string, toCommitHash?: string) => {
+    const shortFrom = commitHash.substring(0, 7);
+    const label = toCommitHash ? `${shortFrom}..${toCommitHash.substring(0, 7)}` : shortFrom;
+    addLog('info', `Cherry-picking ${toCommitHash ? 'commits ' : 'commit '}${label}...`);
+    await withLoading(`Cherry-picking ${label}...`, async () => {
       try {
-        const result = await window.electronAPI.gitCherryPick(commitHash);
+        const result = await window.electronAPI.gitCherryPick(commitHash, toCommitHash);
         if (result.success) {
-          toast.success(`Successfully cherry-picked ${commitHash.substring(0, 7)}`);
-          addLog('success', `Cherry-picked ${commitHash.substring(0, 7)}`);
+          toast.success(`Successfully cherry-picked ${label}`);
+          addLog('success', `Cherry-picked ${label}`);
           if (repoPath) await refreshAllData(repoPath);
         } else {
           const errorMsg = result.error || 'Failed to cherry-pick';
-          if (errorMsg.includes('conflict')) {
+          if (result.errorType === 'CherryPickConflictError' || errorMsg.includes('conflict')) {
             toast.warning('Cherry-pick conflict detected');
             addLog('warning', 'Cherry-pick conflict detected. Please resolve conflicts.');
+            const conflictResult = await window.electronAPI.getConflictedFiles();
+            if (conflictResult.success && conflictResult.files && conflictResult.files.length > 0) {
+              setConflictedFiles(conflictResult.files);
+              setShowMergeConflictDialog(true);
+            }
             await refreshRebaseStatusInternal();
             await refreshStatusInternal();
           } else {
@@ -643,16 +742,23 @@ export function useGitOperations({
     });
   };
 
-  const handleMergeBranch = async (branch: string) => {
-    addLog('info', `Merging ${branch} into ${currentBranch}...`);
+  const handleMergeBranch = async (branch: string, options?: MergeOptions) => {
+    const strategy = options?.strategy || 'merge';
+    const strategyLabel = strategy === 'merge' ? 'merging' : strategy === 'squash' ? 'squash merging' : 'fast-forward merging';
+    addLog('info', `Merging ${branch} into ${currentBranch} (${strategy})...`);
 
-    await withLoading(`Merging ${branch}...`, async () => {
+    await withLoading(`${strategyLabel.charAt(0).toUpperCase() + strategyLabel.slice(1)} ${branch}...`, async () => {
       try {
-        const result = await window.electronAPI.gitMergeBranchToCurrent(branch);
+        const result = await window.electronAPI.gitMergeBranchToCurrent(branch, options);
 
         if (result.success) {
-          toast.success(`Successfully merged ${branch} into ${currentBranch}`);
-          addLog('success', `Merged ${branch} into ${currentBranch}`);
+          if (result.squashed) {
+            toast.success(`Squash merged ${branch} into ${currentBranch}. Commit the staged changes to finish.`);
+            addLog('success', `Squash merged ${branch} into ${currentBranch}; changes are staged`);
+          } else {
+            toast.success(`Successfully merged ${branch} into ${currentBranch}`);
+            addLog('success', `Merged ${branch} into ${currentBranch}`);
+          }
 
           await refreshStatusInternal();
           await refreshBranchInternal();
@@ -874,6 +980,7 @@ export function useGitOperations({
         if (result.success) {
           addLog('success', `Switched to branch ${branch}`);
           setCurrentBranch(branch);
+          setDetachedCommit(null);
           await Promise.all([
             refreshBranchInternal(),
             refreshStatusInternal(),
@@ -897,13 +1004,46 @@ export function useGitOperations({
     });
   };
 
-  const handleCreateBranch = async (name: string) => {
-    await withLoading(`Creating branch ${name}...`, async () => {
+  const handleCheckoutCommit = async (commitHash: string, label?: string) => {
+    const name = label || commitHash.substring(0, 7);
+    addLog('info', `Checking out commit ${name} (detached HEAD)...`);
+    await withLoading(`Checking out commit ${name}...`, async () => {
       try {
-        const result = await window.electronAPI.gitCreateBranch(name, true);
+        const result = await window.electronAPI.gitCheckoutCommit(commitHash);
         if (result.success) {
-          addLog('success', `Created and checked out branch: ${name}`);
+          addLog('success', `Checked out commit ${name} in detached HEAD state`);
+          toast.info(`Detached HEAD at ${result.commit || name}. Create a branch to keep any new commits.`, { duration: 6000 });
+          setCurrentBranch('');
+          setDetachedCommit(result.commit || null);
+          await Promise.all([
+            refreshBranchInternal(),
+            refreshStatusInternal(),
+            refreshHistoryInternal(),
+            refreshStashesInternal(),
+            refreshBranchStatusInternal(),
+            refreshBranchesInternal()
+          ]);
+        } else {
+          addLog('error', result.error || 'Failed to checkout commit');
+          toast.error(result.error || 'Failed to checkout commit');
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        addLog('error', `Checkout failed: ${msg}`);
+        toast.error(`Checkout failed: ${msg}`);
+      }
+    });
+  };
+
+  const handleCreateBranch = async (name: string, options?: CreateBranchOptions) => {
+    const fromLabel = options?.startPoint ? ` from ${options.startPoint}` : '';
+    await withLoading(`Creating branch ${name}${fromLabel}...`, async () => {
+      try {
+        const result = await window.electronAPI.gitCreateBranch(name, true, options);
+        if (result.success) {
+          addLog('success', `Created and checked out branch: ${name}${fromLabel}`);
           setCurrentBranch(name);
+          setDetachedCommit(null);
           await Promise.all([
             refreshBranchInternal(),
             refreshStatusInternal(),
@@ -919,6 +1059,47 @@ export function useGitOperations({
         }
       } catch (error) {
         addLog('error', `Failed to create branch: ${error}`);
+        toast.error(`Failed to create branch: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      }
+    });
+  };
+
+  const handleSetUpstream = async (branch: string, upstream: string) => {
+    await withLoading(`Setting upstream of ${branch} to ${upstream}...`, async () => {
+      try {
+        const result = await window.electronAPI.gitSetUpstream(branch, upstream);
+        if (result.success) {
+          addLog('success', `Upstream of ${branch} is now ${upstream}`);
+          toast.success(`${branch} now tracks ${upstream}`);
+          await refreshBranchesInternal();
+          await refreshBranchStatusInternal();
+        } else {
+          addLog('error', result.error || 'Failed to set upstream');
+          toast.error(result.error || 'Failed to set upstream');
+        }
+      } catch (error) {
+        addLog('error', `Failed to set upstream: ${error}`);
+        toast.error(`Failed to set upstream: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      }
+    });
+  };
+
+  const handleUnsetUpstream = async (branch: string) => {
+    await withLoading(`Removing upstream from ${branch}...`, async () => {
+      try {
+        const result = await window.electronAPI.gitUnsetUpstream(branch);
+        if (result.success) {
+          addLog('success', `Removed upstream from ${branch}`);
+          toast.success(`${branch} no longer tracks a remote branch`);
+          await refreshBranchesInternal();
+          await refreshBranchStatusInternal();
+        } else {
+          addLog('error', result.error || 'Failed to remove upstream');
+          toast.error(result.error || 'Failed to remove upstream');
+        }
+      } catch (error) {
+        addLog('error', `Failed to remove upstream: ${error}`);
+        toast.error(`Failed to remove upstream: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
     });
   };
@@ -1453,6 +1634,8 @@ export function useGitOperations({
     handleDeleteFile,
     handleStash,
     handleApplyStash,
+    handlePopStash,
+    handleStashBranch,
     handleDeleteStash,
     handleAddRemote,
     handlePull,
@@ -1466,6 +1649,9 @@ export function useGitOperations({
     handleContinueCherryPick,
     handleSkipCherryPick,
     handleMergeBranch,
+    handleCheckoutCommit,
+    handleSetUpstream,
+    handleUnsetUpstream,
     handleOpenFileInMergeTool,
     handleAbortConflict,
     handleResolveFiles,
