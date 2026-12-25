@@ -422,8 +422,48 @@ ipcMain.handle('git:getTags', async () => {
   return await gitService.getTags();
 });
 
-ipcMain.handle('git:getCommitDiff', async (_, commitHash) => {
-  return await gitService.getCommitDiff(commitHash);
+ipcMain.handle('git:getCommitDiff', async (_, commitHash, options?: gitService.DiffGenerationOptions) => {
+  return await gitService.getCommitDiff(commitHash, options);
+});
+
+ipcMain.handle('git:getCommitFileDiff', async (_, commitHash, filePath, options?: gitService.DiffGenerationOptions) => {
+  return await gitService.getCommitFileDiff(commitHash, filePath, options);
+});
+
+ipcMain.handle('git:compareRefs', async (_, baseRef, targetRef, options?: gitService.DiffGenerationOptions, filePath?) => {
+  return await gitService.compareRefs(baseRef, targetRef, options, filePath);
+});
+
+ipcMain.handle('git:getBlob', async (_, filePath, ref) => {
+  return await gitService.getBlob(filePath, ref);
+});
+
+ipcMain.handle('git:ignoreFile', async (_, filePath, scope) => {
+  return await gitService.ignoreFile(filePath, scope);
+});
+
+ipcMain.handle('git:revealInFileManager', async (_, filePath) => {
+  return await gitService.revealInFileManager(filePath);
+});
+
+ipcMain.handle('git:moveFile', async (_, oldPath, newPath) => {
+  return await gitService.moveFile(oldPath, newPath);
+});
+
+ipcMain.handle('git:getFileFlags', async (_, filePath) => {
+  return await gitService.getFileFlags(filePath);
+});
+
+ipcMain.handle('git:setFileFlag', async (_, filePath, flag, enabled) => {
+  return await gitService.setFileFlag(filePath, flag, enabled);
+});
+
+ipcMain.handle('git:listFlaggedFiles', async () => {
+  return await gitService.listFlaggedFiles();
+});
+
+ipcMain.handle('git:openDiffTool', async (_, target) => {
+  return await gitService.openDiffTool(target);
 });
 
 ipcMain.handle('git:getBranchDiff', async (_, branchName) => {
@@ -434,8 +474,8 @@ ipcMain.handle('git:getAIBranchReview', async (_, branchName) => {
   return await gitService.getAIBranchReview(branchName);
 });
 
-ipcMain.handle('git:getFileDiff', async (_, filePath, staged) => {
-  return await gitService.getFileDiff(filePath, staged);
+ipcMain.handle('git:getFileDiff', async (_, filePath, staged, options?: gitService.DiffGenerationOptions) => {
+  return await gitService.getFileDiff(filePath, staged, options);
 });
 
 ipcMain.handle('git:getFileBlame', async (_, filePath, commitHash) => {

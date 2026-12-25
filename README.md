@@ -26,6 +26,9 @@ Gitzen aims to provide a reliable and efficient interface for managing Git repos
 - **Intuitive Commit History:** Clear commit history tree with robust branch and tag visualization.
 - **Rich Diff Viewer:** Inspect file changes with a fluid side-by-side or unified diff viewer, featuring full character and word-level diffing.
 - **Selective Staging:** Easily stage and unstage specific hunks, or even individual lines of code directly from the UI.
+- **Diff Controls:** Ignore whitespace, choose context lines, wrap long lines, adjust text size and jump between changes. Image changes are shown side by side; very large diffs degrade to per-file loading instead of failing.
+- **File Actions:** A folder tree and filter for the Changes list, staging whole folders, and ignore/exclude, rename/move, reveal and assume-unchanged actions.
+- **Compare Anything:** Diff any two branches, tags or commits — or a revision against your working tree — in the same viewer.
 - **Flexible Commits:** Sign-off, co-authors, author override, empty commits, or skipping hooks with a click.
 - **Branches & Merges:** Create branches from any branch or commit, set upstream tracking, and merge with a merge commit, fast-forward only, or squash.
 - **Pull Your Way:** Choose merge, rebase, or fast-forward-only pulls in Settings; conflicts open the conflict resolver.
@@ -89,7 +92,7 @@ Run the unit tests with `npm test`. The responsive Electron UI checks can be run
 npm run test:ui
 ```
 
-The UI test starts Vite if needed, launches Electron with an isolated profile, checks seven window sizes, and saves screenshots to `test-results/ui-responsive/`. The P0 workflow smoke test (`npm run test:ui:p0`) drives the commit, branch, merge, reflog, stash, tag, and settings dialogs through the real UI against a temporary repository.
+The UI test starts Vite if needed, launches Electron with an isolated profile, checks seven window sizes, and saves screenshots to `test-results/ui-responsive/`. The P0 workflow smoke test (`npm run test:ui:p0`) drives the commit, branch, merge, reflog, stash, tag, and settings dialogs through the real UI against a temporary repository, and `npm run test:ui:p1` does the same for the Changes list, diff toolbar, image diffs, file actions and the compare view.
 
 ## 🛠 Architecture & Tech Stack
 

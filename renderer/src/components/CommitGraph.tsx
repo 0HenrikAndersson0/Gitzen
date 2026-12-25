@@ -1,4 +1,4 @@
-import { GitBranch, Tag, ArrowRight, GitMerge, GitCommitHorizontal, X } from 'lucide-react';
+import { GitBranch, Tag, ArrowRight, GitMerge, GitCommitHorizontal, X, GitCompareArrows } from 'lucide-react';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, memo, useCallback, forwardRef } from 'react';
 import { CommitDetails } from './CommitDetails';
 import { CreateTagDialog } from './CreateTagDialog';
@@ -33,6 +33,8 @@ interface CommitGraphProps {
   onCreateBranchAt?: (commitHash: string, branchName: string) => Promise<boolean>;
   onRevertCommit?: (commitHash: string) => void;
   onResetCommits?: (commitHash: string) => void;
+  /** Opens the compare view; with a commit hash that commit is pre-selected as the base */
+  onCompare?: (baseCommitHash?: string) => void;
   onBranchDropAction?: (source: string, target: string, action: 'merge' | 'rebase') => void;
 }
 
@@ -223,6 +225,7 @@ export const CommitGraph = memo(function CommitGraph({
   onCreateBranchAt,
   onRevertCommit,
   onResetCommits,
+  onCompare,
   onBranchDropAction,
   currentBranch,
 }: CommitGraphProps) {
@@ -499,7 +502,18 @@ export const CommitGraph = memo(function CommitGraph({
       <div className="flex flex-none items-center gap-2 border-b border-border p-4 xl:p-6 xl:pb-4">
         <GitBranch className="h-5 w-5 flex-none text-emerald-600 dark:text-emerald-400" />
         <h2 className="whitespace-nowrap font-semibold text-foreground">Commit History</h2>
-        <span className="ml-auto flex-none whitespace-nowrap text-xs text-muted-foreground sm:text-sm">{commits.length} commit{commits.length !== 1 ? 's' : ''}</span>
+        {onCompare && (
+          <button
+            type="button"
+            onClick={() => onCompare()}
+            className="ml-auto flex-none items-center gap-1.5 rounded-md border border-border bg-secondary/50 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+            title="Compare any two branches, tags or commits, or a revision with the working tree"
+          >
+            <GitCompareArrows className="h-3.5 w-3.5" />
+            Compare
+          </button>
+        )}
+        <span className={`${onCompare ? 'ml-2' : 'ml-auto'} flex-none whitespace-nowrap text-xs text-muted-foreground sm:text-sm`}>{commits.length} commit{commits.length !== 1 ? 's' : ''}</span>
       </div>
 
       {/* Column header row */}
@@ -606,6 +620,7 @@ export const CommitGraph = memo(function CommitGraph({
               </div>
             </>
           )}
+          {onCompare && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onCompare(contextMenu.commitHash); setContextMenu(null); }}><GitCompareArrows className="size-3.5 text-muted-foreground" /> Compare with other revision...</div>)}
           {onRevertCommit && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2" onClick={() => { onRevertCommit(contextMenu.commitHash); setContextMenu(null); }}><div className="size-3.5 flex items-center justify-center font-bold text-red-400 text-xs">R</div> Revert Commit</div>)}
           {onResetCommits && (<div className="px-4 py-2 text-sm text-foreground hover:bg-muted cursor-pointer transition-colors flex items-center gap-2 border-t border-border mt-1 pt-1" onClick={() => { onResetCommits(contextMenu.commitHash); setContextMenu(null); }}><div className="size-3.5 flex items-center justify-center font-bold text-orange-400 text-xs">X</div> Reset Branch to Here...</div>)}
         </div>

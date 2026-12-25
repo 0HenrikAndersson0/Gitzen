@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { DiffHunk, DiffLine } from '../../lib/diffUtils';
 import { MessageSquarePlus, Trash2, Send } from 'lucide-react';
 
@@ -18,6 +18,22 @@ export interface DiffViewerProps {
     draftComments?: DraftComment[];
     onAddDraftComment?: (comment: DraftComment) => void;
     onRemoveDraftComment?: (hunkIndex: number, lineIndex: number, index: number) => void;
+    /** Break long lines instead of scrolling horizontally */
+    wrapLines?: boolean;
+    /** Monospace font size in pixels */
+    fontSize?: number;
+    /** Reports how many blocks of changes the diff contains (hunks with additions or removals) */
+    onChangesCount?: (total: number) => void;
+}
+
+/** Imperative navigation between the changes of a diff */
+export interface DiffViewerHandle {
+    next: () => void;
+    prev: () => void;
+}
+
+function hunkStart(hunk: DiffHunk): string {
+    return `${hunk.oldStart},${hunk.oldLines}+${hunk.newStart},${hunk.newLines}`;
 }
 
 const WordDiffViewer: React.FC<{ line: DiffLine; isAdd: boolean }> = ({ line, isAdd }) => {
@@ -57,7 +73,7 @@ const WordDiffViewer: React.FC<{ line: DiffLine; isAdd: boolean }> = ({ line, is
     );
 };
 
-export const DiffViewer: React.FC<DiffViewerProps> = ({
+export const DiffViewer = forwardRef<DiffViewerHandle, DiffViewerProps>(function DiffViewer({
     hunks,
     viewMode,
     readOnly = true,
@@ -66,10 +82,54 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     onToggleHunk,
     draftComments = [],
     onAddDraftComment,
-    onRemoveDraftComment
-}) => {
+    onRemoveDraftComment,
+    wrapLines = false,
+    fontSize = 13,
+    onChangesCount,
+}, ref) {
     const [activeCommentKey, setActiveCommentKey] = useState<string | null>(null);
     const [commentText, setCommentText] = useState('');
+    // One element per hunk that contains changes, for jumping between changes
+    const changeElements = useRef<(HTMLDivElement | null)[]>([]);
+
+    const changedHunkIndexes: number[] = [];
+    hunks.forEach((hunk, index) => {
+        if (hunk.lines.some(line => line.type !== 'context')) changedHunkIndexes.push(index);
+    });
+    // Identify the diff by its hunk headers so the registered elements reset when the diff changes
+    const diffKey = hunks.map(hunkStart).join('|');
+    useEffect(() => {
+        changeElements.current = [];
+    }, [diffKey]);
+
+    useEffect(() => {
+        onChangesCount?.(changedHunkIndexes.length);
+    // The count only changes when the set of hunks changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [diffKey, onChangesCount]);
+
+    const scrollToChange = (direction: 1 | -1) => {
+        const elements = changedHunkIndexes
+            .map(index => changeElements.current[index])
+            .filter((el): el is HTMLDivElement => !!el);
+        if (elements.length === 0) return;
+        const container = elements[0].closest('[data-diff-scroll-container]') as HTMLElement | null;
+        const bounds = container ? container.getBoundingClientRect() : { top: 0, height: window.innerHeight };
+        // The change nearest to the viewport centre in the given direction is the next stop
+        const centre = bounds.top + bounds.height / 2;
+        let target: HTMLDivElement | undefined;
+        if (direction === 1) {
+            target = elements.find(el => el.getBoundingClientRect().top > centre + 1) ?? elements[0];
+        } else {
+            target = [...elements].reverse().find(el => el.getBoundingClientRect().top < centre - 1) ?? elements[elements.length - 1];
+        }
+        target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+
+    useImperativeHandle(ref, () => ({
+        next: () => scrollToChange(1),
+        prev: () => scrollToChange(-1),
+    }));
 
     if (!hunks || hunks.length === 0) {
         return (
@@ -81,7 +141,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
     const renderUnified = () => {
         return (
-            <div className="flex min-w-full flex-col bg-background/50 font-mono text-[13px] leading-5">
+            <div className="flex min-w-full flex-col bg-background/50 font-mono" style={{ fontSize, lineHeight: `${Math.round(fontSize * 1.55)}px` }}>
                 {hunks.map((hunk, hunkIndex) => {
                     let allSelected = true;
                     let hasChanges = false;
@@ -93,7 +153,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                     });
 
                     return (
-                        <div key={hunkIndex} className="border-b border-border last:border-0 pb-2">
+                        <div key={hunkIndex} ref={(el) => { if (hasChanges) changeElements.current[hunkIndex] = el; }} className="border-b border-border last:border-0 pb-2">
                             <div className="sticky top-0 z-10 flex items-center gap-3 bg-muted/80 backdrop-blur px-4 py-1.5 border-y border-border/50 text-xs text-muted-foreground select-none">
                                 {!readOnly && hasChanges && (
                                     <div
@@ -111,7 +171,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                 <span>@@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@</span>
                             </div>
 
-                            <div className="flex flex-col min-w-fit">
+                            <div className={`flex flex-col ${wrapLines ? 'min-w-full' : 'min-w-fit'}`}>
                                 {hunk.lines.map((line: DiffLine, lineIndex: number) => {
                                     const isSelectable = !readOnly && line.type !== 'context';
                                     const isSelected = selectedLines.has(`${hunkIndex}-${lineIndex}`);
@@ -149,7 +209,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                 )}
                                             </div>
 
-                                            <div className={`flex flex-1 px-4 whitespace-pre ${line.type === 'add'
+                                            <div className={`flex flex-1 px-4 ${wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'} ${line.type === 'add'
                                                 ? 'text-emerald-700 dark:text-emerald-300'
                                                 : line.type === 'remove'
                                                     ? 'text-red-700 dark:text-red-300'
@@ -256,7 +316,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
     const renderSplit = () => {
         return (
-            <div className="flex min-w-full flex-col bg-background/50 font-mono text-[13px] leading-5">
+            <div className="flex min-w-full flex-col bg-background/50 font-mono" style={{ fontSize, lineHeight: `${Math.round(fontSize * 1.55)}px` }}>
                 {/* Sticky Header for Columns */}
                 <div className="sticky top-0 z-20 grid min-w-full border-b border-border bg-muted/80 backdrop-blur" style={{ gridTemplateColumns: '1fr 1fr' }}>
                     <div className="px-4 py-1.5 text-xs font-medium text-foreground/70 border-r border-border/50">
@@ -316,7 +376,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                     }
 
                     return (
-                        <div key={hunkIndex} className="border-b border-border last:border-0 pb-2">
+                        <div key={hunkIndex} ref={(el) => { if (hasChanges) changeElements.current[hunkIndex] = el; }} className="border-b border-border last:border-0 pb-2">
                             <div className="sticky top-[31px] z-10 flex items-center gap-3 bg-muted/80 backdrop-blur px-4 py-1 border-y border-border/50 text-xs text-muted-foreground select-none">
                                 {!readOnly && hasChanges && (
                                     <div
@@ -334,7 +394,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                 <span>@@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@</span>
                             </div>
 
-                            <div className="flex flex-col min-w-fit">
+                            <div className={`flex flex-col ${wrapLines ? 'min-w-full' : 'min-w-fit'}`}>
                                 {rows.map((row: { left?: { line: DiffLine, idx: number }, right?: { line: DiffLine, idx: number } }, rowIndex: number) => {
                                     const getCell = (side: 'left' | 'right') => {
                                         const item = side === 'left' ? row.left : row.right;
@@ -372,7 +432,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                                     </span>
                                                 </div>
 
-                                                <div className={`flex flex-1 px-4 whitespace-pre ${line.type === 'add'
+                                                <div className={`flex flex-1 px-4 ${wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'} ${line.type === 'add'
                                                     ? 'text-emerald-700 dark:text-emerald-300'
                                                     : line.type === 'remove'
                                                         ? 'text-red-700 dark:text-red-300'
@@ -499,8 +559,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     };
 
     return (
-        <div className="overflow-auto min-h-0 flex-1 bg-background/30 rounded-md border border-border shadow-inner">
+        <div data-diff-scroll-container className="overflow-auto min-h-0 flex-1 bg-background/30 rounded-md border border-border shadow-inner">
             {viewMode === 'unified' ? renderUnified() : renderSplit()}
         </div>
     );
-};
+});

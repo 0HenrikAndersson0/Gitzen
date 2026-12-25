@@ -1,8 +1,13 @@
-import { X, FileText, FilePlus, FileX, Check, Undo2, Trash2, ChevronLeft, ChevronRight, History } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { X, FilePlus, FileX, FileText, Check, Undo2, Trash2, ChevronLeft, ChevronRight, ExternalLink, FolderSearch, PenLine } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { parseDiff, generatePatch, FileChangeDiff } from '../lib/diffUtils';
+import { useDiffPreferences, toGenerationOptions, isBinaryDiffText, isImagePath } from '../lib/diffPreferences';
+import { useDiffView } from '../hooks/useDiffView';
 import { DiffViewer } from './DiffViewer/DiffViewer';
+import { DiffToolbar } from './DiffViewer/DiffToolbar';
+import { FileContentDiff } from './DiffViewer/FileContentDiff';
+import { TruncatedDiffNotice } from './DiffViewer/TruncatedDiffNotice';
 import { BlameViewer } from './BlameViewer';
 
 export interface FileChange {
@@ -20,16 +25,24 @@ interface FileDiffProps {
   onPrevious?: () => void;
 }
 
+const ACTION = 'flex items-center gap-2 rounded-md border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50 whitespace-nowrap';
+
 export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileDiffProps) {
   const [diff, setDiff] = useState<FileChangeDiff | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isBinary, setIsBinary] = useState(false);
+  const [truncated, setTruncated] = useState(false);
   const [selectedLines, setSelectedLines] = useState<Set<string>>(new Set());
   const [processing, setProcessing] = useState(false);
-  const [viewMode, setViewMode] = useState<'split' | 'unified'>('unified');
-  const [showBlame, setShowBlame] = useState(false);
+  const [preferences, updatePreferences] = useDiffPreferences();
+  const diffView = useDiffView();
+  const { viewMode, selectViewMode, showBlame, toggleBlame, changeCount, setChangeCount, viewerRef, nextChange, previousChange } = diffView;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (typing) return;
       if (e.key === 'ArrowRight' && onNext) {
         onNext();
       } else if (e.key === 'ArrowLeft' && onPrevious) {
@@ -43,81 +56,67 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onNext, onPrevious, onClose]);
 
+  const generationOptions = toGenerationOptions(preferences);
+  const optionsKey = `${generationOptions.ignoreWhitespace}-${generationOptions.contextLines}`;
+
   useEffect(() => {
+    let cancelled = false;
     const loadDiff = async () => {
       setLoading(true);
+      setTruncated(false);
+      setIsBinary(false);
       try {
-        const result = await (window as any).electronAPI.getFileDiff(file.path, file.staged);
-        if (result.success && result.diff) {
-          const parsed = parseDiff(result.diff);
-          setDiff(parsed);
-
-          const allLines = new Set<string>();
-          parsed.hunks.forEach((h, hIdx) => {
-            h.lines.forEach((l, lIdx) => {
-              if (l.type !== 'context') {
-                allLines.add(`${hIdx}-${lIdx}`);
-              }
-            });
-          });
-          setSelectedLines(allLines);
-        } else {
+        const result = await window.electronAPI.getFileDiff(file.path, file.staged, {
+          ignoreWhitespace: generationOptions.ignoreWhitespace,
+          contextLines: generationOptions.contextLines,
+        });
+        if (cancelled) return;
+        if (!result.success) {
           setDiff(null);
           if (result.error) toast.error(result.error);
+          return;
         }
+        if (result.truncated) {
+          setDiff(null);
+          setTruncated(true);
+          return;
+        }
+        const rawDiff = result.diff || '';
+        if (rawDiff && isBinaryDiffText(rawDiff)) {
+          setDiff(null);
+          setIsBinary(true);
+          return;
+        }
+        const parsed = parseDiff(rawDiff);
+        setDiff(parsed);
+
+        const allLines = new Set<string>();
+        parsed.hunks.forEach((hunk, hunkIndex) => {
+          hunk.lines.forEach((line, lineIndex) => {
+            if (line.type !== 'context') {
+              allLines.add(`${hunkIndex}-${lineIndex}`);
+            }
+          });
+        });
+        setSelectedLines(allLines);
       } catch (error) {
         console.error('Failed to load diff:', error);
         toast.error('Failed to load file diff');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     loadDiff();
-  }, [file.path, file.staged]);
+    return () => { cancelled = true; };
+    // Re-fetch when the whitespace / context options change; they alter the diff git produces
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.path, file.staged, optionsKey]);
 
-  const toggleLine = (hunkIndex: number, lineIndex: number) => {
-    const key = `${hunkIndex}-${lineIndex}`;
-    const newSelected = new Set(selectedLines);
-    if (newSelected.has(key)) {
-      newSelected.delete(key);
-    } else {
-      newSelected.add(key);
-    }
-    setSelectedLines(newSelected);
-  };
-
-  const toggleHunk = (hunkIndex: number) => {
-    if (!diff) return;
-    const hunk = diff.hunks[hunkIndex];
-    const newSelected = new Set(selectedLines);
-
-    let allSelected = true;
-    let hasChanges = false;
-
-    hunk.lines.forEach((line, lineIndex) => {
-      if (line.type !== 'context') {
-        hasChanges = true;
-        if (!newSelected.has(`${hunkIndex}-${lineIndex}`)) {
-          allSelected = false;
-        }
-      }
-    });
-
-    if (!hasChanges) return;
-
-    hunk.lines.forEach((line, lineIndex) => {
-      if (line.type !== 'context') {
-        const key = `${hunkIndex}-${lineIndex}`;
-        if (allSelected) {
-          newSelected.delete(key);
-        } else {
-          newSelected.add(key);
-        }
-      }
-    });
-
-    setSelectedLines(newSelected);
+  const loadBlob = async (ref: string) => {
+    const result = await window.electronAPI.getBlob(file.path, ref);
+    if (!result.success || !result.data) return null;
+    return { data: result.data, size: result.size ?? 0 };
   };
 
   const handleStageSelected = async () => {
@@ -126,7 +125,7 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
     try {
       const patch = generatePatch(file.path, diff.hunks, selectedLines);
 
-      const result = await (window as any).electronAPI.applyPatch(patch, {
+      const result = await window.electronAPI.applyPatch(patch, {
         cached: true,
         reverse: file.staged
       });
@@ -156,7 +155,7 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
     try {
       const patch = generatePatch(file.path, diff.hunks, selectedLines);
 
-      const result = await (window as any).electronAPI.applyPatch(patch, {
+      const result = await window.electronAPI.applyPatch(patch, {
         reverse: true
       });
 
@@ -182,11 +181,11 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
     try {
       let result;
       if (file.staged) {
-        const unstageResult = await (window as any).electronAPI.gitUnstage([file.path]);
+        const unstageResult = await window.electronAPI.gitUnstage([file.path]);
         if (!unstageResult.success) throw new Error(unstageResult.error);
-        result = await (window as any).electronAPI.revertFileChanges(file.path);
+        result = await window.electronAPI.revertFileChanges(file.path);
       } else {
-        result = await (window as any).electronAPI.revertFileChanges(file.path);
+        result = await window.electronAPI.revertFileChanges(file.path);
       }
 
       if (result.success) {
@@ -202,6 +201,16 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
     } finally {
       setProcessing(false);
     }
+  };
+
+  const handleOpenDiffTool = async () => {
+    const result = await window.electronAPI.openDiffTool({ path: file.path, staged: file.staged });
+    if (!result.success) toast.error(result.error || 'Failed to open the diff tool');
+  };
+
+  const handleReveal = async () => {
+    const result = await window.electronAPI.revealInFileManager(file.path);
+    if (!result.success) toast.error(result.error || 'Could not show the file');
   };
 
   const getFileIcon = (status: FileChange['status']) => {
@@ -251,14 +260,15 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
             </div>
             <div className="flex items-center gap-2">
               {getFileIcon(file.status)}
-              <span className="font-mono text-lg font-medium text-foreground">{file.path}</span>
+              <span className="font-mono text-lg font-medium text-foreground" title={file.path}>{file.path}</span>
               <span className={`ml-2 rounded-full px-2.5 py-0.5 text-xs font-medium border ${file.staged ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800' : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'}`}>
                 {file.staged ? 'Staged' : 'Unstaged'}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 mt-2 sm:mt-0">            {!file.staged && (
+          <div className="flex flex-wrap items-center justify-end gap-2 mt-2 sm:mt-0">
+            {!file.staged && (
               <button
                 onClick={handleDiscardFile}
                 disabled={processing}
@@ -303,6 +313,7 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
             <button
               onClick={onClose}
               className="ml-2 rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              aria-label="Close file diff"
             >
               <X className="h-5 w-5" />
             </button>
@@ -310,51 +321,84 @@ export function FileDiff({ file, onClose, onRefresh, onNext, onPrevious }: FileD
         </div>
 
         {/* Toolbar */}
-        <div className="flex items-center justify-end border-b border-border bg-card px-4 py-2">
-          <div className="flex rounded-md border border-border bg-secondary p-0.5">
-            <button
-              onClick={() => { setViewMode('split'); setShowBlame(false); }}
-              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${!showBlame && viewMode === 'split'
-                ? 'bg-background shadow-sm text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              Side-by-Side
-            </button>
-            <button
-              onClick={() => { setViewMode('unified'); setShowBlame(false); }}
-              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${!showBlame && viewMode === 'unified'
-                ? 'bg-background shadow-sm text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              Unified
-            </button>
-            <button
-              onClick={() => setShowBlame(true)}
-              className={`flex items-center gap-1 rounded px-3 py-1 text-xs font-medium transition-colors ${showBlame
-                ? 'bg-background shadow-sm text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              <History className="h-3 w-3" />
-              Blame
-            </button>
-          </div>
-        </div>
+        <DiffToolbar
+          viewMode={viewMode}
+          onViewModeChange={selectViewMode}
+          showBlame={showBlame}
+          onToggleBlame={toggleBlame}
+          preferences={preferences}
+          onPreferenceChange={updatePreferences}
+          changeCount={changeCount}
+          onNextChange={nextChange}
+          onPreviousChange={previousChange}
+        >
+          <button className={ACTION} onClick={() => window.electronAPI.openFileInDefaultEditor(file.path)} title="Open the file in your default editor">
+            <PenLine className="h-3.5 w-3.5" />
+            Edit
+          </button>
+          <button className={ACTION} onClick={handleOpenDiffTool} title="Open this diff in your configured git diff tool (diff.tool)">
+            <ExternalLink className="h-3.5 w-3.5" />
+            Diff tool
+          </button>
+          <button className={ACTION} onClick={handleReveal} title="Show the file in Finder / Explorer">
+            <FolderSearch className="h-3.5 w-3.5" />
+            Reveal
+          </button>
+        </DiffToolbar>
 
         {/* Viewer */}
         <div className="flex min-h-0 flex-1 flex-col bg-background relative overflow-hidden">
           {showBlame ? (
             <BlameViewer filePath={file.path} />
+          ) : isBinary ? (
+            <FileContentDiff
+              path={file.path}
+              status={file.status}
+              isImage={isImagePath(file.path)}
+              loadOld={() => loadBlob(file.staged ? 'HEAD' : 'INDEX')}
+              loadNew={() => loadBlob(file.staged ? 'INDEX' : 'WORKTREE')}
+            />
+          ) : truncated ? (
+            <TruncatedDiffNotice file={file} onOpenDiffTool={handleOpenDiffTool} />
           ) : (
             <DiffViewer
+              ref={viewerRef}
               hunks={diff?.hunks || []}
               viewMode={viewMode}
               readOnly={false}
               selectedLines={selectedLines}
-              onToggleLine={toggleLine}
-              onToggleHunk={toggleHunk}
+              onToggleLine={(hunkIndex, lineIndex) => {
+                const key = `${hunkIndex}-${lineIndex}`;
+                const next = new Set(selectedLines);
+                if (next.has(key)) {
+                  next.delete(key);
+                } else {
+                  next.add(key);
+                }
+                setSelectedLines(next);
+              }}
+              onToggleHunk={(hunkIndex) => {
+                if (!diff) return;
+                const hunk = diff.hunks[hunkIndex];
+                const next = new Set(selectedLines);
+                const changed = hunk.lines
+                  .map((line, lineIndex) => ({ line, lineIndex }))
+                  .filter(({ line }) => line.type !== 'context');
+                if (changed.length === 0) return;
+                const allSelected = changed.every(({ lineIndex }) => next.has(`${hunkIndex}-${lineIndex}`));
+                changed.forEach(({ lineIndex }) => {
+                  const key = `${hunkIndex}-${lineIndex}`;
+                  if (allSelected) {
+                    next.delete(key);
+                  } else {
+                    next.add(key);
+                  }
+                });
+                setSelectedLines(next);
+              }}
+              wrapLines={preferences.wrapLines}
+              fontSize={preferences.fontSize}
+              onChangesCount={setChangeCount}
             />
           )}
         </div>

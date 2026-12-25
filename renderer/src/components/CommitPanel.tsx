@@ -23,6 +23,9 @@ onUnstageAll?: () => void;
   onGenerateCommitMessage?: () => void;
   onRevertFile?: (path: string) => void;
   onDeleteFile?: (path: string) => void;
+  onIgnoreFile?: (path: string, scope: 'gitignore' | 'exclude') => void;
+  onMoveFile?: (oldPath: string, newPath: string) => Promise<boolean> | void;
+  onToggleFileFlag?: (path: string, flag: 'assume-unchanged' | 'skip-worktree', enabled: boolean) => void;
   onRefresh?: () => void;
   commitMessage: string;
   onCommitMessageChange: (message: string) => void;
@@ -44,6 +47,9 @@ export const CommitPanel = forwardRef<HTMLTextAreaElement, CommitPanelProps>(({
   onGenerateCommitMessage,
   onRevertFile,
   onDeleteFile,
+  onIgnoreFile,
+  onMoveFile,
+  onToggleFileFlag,
   onRefresh,
   commitMessage,
   onCommitMessageChange,
@@ -110,6 +116,9 @@ export const CommitPanel = forwardRef<HTMLTextAreaElement, CommitPanelProps>(({
               onStashFiles={onStashFiles}
               onRevertFile={onRevertFile}
               onDeleteFile={onDeleteFile}
+              onIgnoreFile={onIgnoreFile}
+              onMoveFile={onMoveFile}
+              onToggleFileFlag={onToggleFileFlag}
               onRefresh={onRefresh}
               selectedFileIndex={selectedFileIndex}
               selectedPaths={selectedPaths}
